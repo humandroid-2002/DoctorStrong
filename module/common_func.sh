@@ -1,4 +1,4 @@
-# Shared helper functions for AlwaysStrong module scripts.
+# Shared helper functions for DoctorStrong module scripts.
 # Adapted from PlayIntegrityFork's common_func.sh (osm0sis, chiteroman, Displax).
 
 SKIPDELPROP=false

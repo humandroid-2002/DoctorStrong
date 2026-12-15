@@ -2,7 +2,7 @@
 # Bump the module by one patch version and write an English changelog section
 # from the upstream-change summary that update-upstream.sh left behind. Used by
 # the upstream-update workflow so a fresh PIF / TEESimulator release turns into
-# an automatic AlwaysStrong release with real notes.
+# an automatic DoctorStrong release with real notes.
 #
 # Reads:   module/module.prop (version, versionCode), the summary file.
 # Writes:  module/module.prop (bumped), CHANGELOG.md (new ## section at top).

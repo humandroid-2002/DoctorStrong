@@ -19,7 +19,7 @@ MODDIR="${MODPATH:-$(dirname "$0")}"
 LOG_DIR="$MODDIR/logs"
 mkdir -p "$LOG_DIR" 2>/dev/null
 
-LOG_TAG="AlwaysStrong"
+LOG_TAG="DoctorStrong"
 LOG_FILE="$LOG_DIR/module.log"
 
 log_private() {
@@ -29,22 +29,22 @@ log_private() {
 }
 
 # --- 1. Suppress our log tags at the source (logd drops them) ---
-for t in AlwaysStrong AlwaysStrong-boot AlwaysStrong-hourly AlwaysStrong-unify \
-         AlwaysStrong-proc AlwaysStrong-keybox; do
+for t in DoctorStrong DoctorStrong-boot DoctorStrong-hourly DoctorStrong-unify \
+         DoctorStrong-proc DoctorStrong-keybox; do
   resetprop "persist.log.tag.$t" S 2>/dev/null
 done
 
 # Remove any lingering temp log files from previous runs
-rm -f /data/local/tmp/AlwaysStrong*.log 2>/dev/null
+rm -f /data/local/tmp/DoctorStrong*.log 2>/dev/null
 
 # --- 2. ANR / tombstone scrub (per-line sed, never full delete) ---
 scrub_traces() {
   local changed=0
-  local pat='TEESimulator\|aswatcher\|AlwaysStrong\|libinject\|libTEESimulator\|supervisor'
+  local pat='TEESimulator\|aswatcher\|DoctorStrong\|libinject\|libTEESimulator\|supervisor'
 
   for anr in /data/anr/anr_* /data/anr/traces.txt; do
     [ -f "$anr" ] || continue
-    grep -q "TEESimulator\|aswatcher\|AlwaysStrong" "$anr" 2>/dev/null && {
+    grep -q "TEESimulator\|aswatcher\|DoctorStrong" "$anr" 2>/dev/null && {
       sed -i "/$pat/d" "$anr" 2>/dev/null
       log_private "sanitized ANR: $anr"
       changed=1
@@ -53,7 +53,7 @@ scrub_traces() {
 
   for tomb in /data/tombstones/tombstone_*; do
     [ -f "$tomb" ] || continue
-    grep -q "TEESimulator\|aswatcher\|AlwaysStrong" "$tomb" 2>/dev/null && {
+    grep -q "TEESimulator\|aswatcher\|DoctorStrong" "$tomb" 2>/dev/null && {
       sed -i "/$pat/d" "$tomb" 2>/dev/null
       log_private "sanitized tombstone: $tomb"
       changed=1

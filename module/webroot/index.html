@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AlwaysStrong</title>
+<title>DoctorStrong</title>
 <meta name="color-scheme" content="dark light">
 <script>try{var t=localStorage.getItem("theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 <style>
@@ -209,6 +209,19 @@ section[hidden]{display:none}
 .sd{margin:0 4px 8px;color:var(--sub);font-size:13.5px;font-weight:500;line-height:1.4}
 .inp{background:var(--field);border:1.5px solid transparent;color:var(--ink);font:inherit;font-weight:600;font-size:14px;border-radius:12px;padding:9px 13px;width:140px;text-align:center;font-variant-numeric:tabular-nums;transition:border-color .15s,background .15s}
 .inp:focus{outline:0;border-color:var(--accent);background:var(--card)}
+.pin-inp{background:var(--field);border:1.5px solid transparent;color:var(--ink);font:inherit;font-weight:600;font-size:14px;border-radius:12px;padding:9px 13px;width:140px;text-align:center;font-variant-numeric:tabular-nums;transition:border-color .15s,background .15s}
+.pin-inp:focus{outline:0;border-color:var(--accent);background:var(--card)}
+.badge.warn{background:#fbeecd;color:#8a5a00}
+.badge.bad{background:#fde8e8;color:#c22222}
+.docbtns{display:flex;gap:10px;padding:12px 18px 16px;justify-content:flex-end}
+.logview{margin:0;background:var(--field);border-radius:16px;padding:14px;font-family:ui-monospace,Menlo,monospace;font-size:11px;line-height:1.5;white-space:pre-wrap;word-break:break-word;max-height:52vh;overflow:auto;-webkit-user-select:text;user-select:text}
+.logtabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 2px 12px}
+.accsw{display:flex;gap:10px;align-items:center;flex-shrink:0}
+.accdot{width:30px;height:30px;border-radius:50%;border:3px solid transparent;cursor:pointer;padding:0;transition:transform .12s}
+.accdot.on{border-color:var(--ink)}
+.accdot:active{transform:scale(.9)}
+#kbRepoOverlay{position:fixed;inset:0;z-index:80;background:var(--bg);display:none;flex-direction:column}
+#kbRepoOverlay iframe{flex:1;width:100%;min-height:0;border:0}
 
 @media (max-width:380px){.hero h1{font-size:26px}.inp{width:120px}}
 /* tablets / large screens: widen the column and scale up so it is not a tiny
@@ -256,13 +269,13 @@ section[hidden]{display:none}
 <body>
 <div class="app">
   <div class="bar" id="bar">
-    <div class="t">AlwaysStrong</div>
+    <div class="t">DoctorStrong</div>
     <button class="ib" id="langBtn" aria-label="Language"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.7 2.6 15.3 0 18M12 3c-2.6 2.7-2.6 15.3 0 18"/></svg></button>
     <button class="ib" id="themeBtn" aria-label="Theme"><svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></svg></button>
   </div>
 
   <div class="hero">
-    <h1>AlwaysStrong</h1>
+    <h1>DoctorStrong</h1>
     <p class="sub"><span id="heroState">Spoofing Pixel 6a</span></p>
   </div>
 
@@ -273,7 +286,15 @@ section[hidden]{display:none}
         <span class="sk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3"/><path d="m17 6 2 2"/><path d="m14.5 8.5 2 2"/></svg></span>
         <span class="lab"><span data-i="status">Keybox status</span><small>evokerrkey36</small></span>
         <span class="sp"></span>
-        <span class="checks" title="Basic · Device · Strong, all pass"><svg class="vico pass" viewBox="0 0 48 48" fill="currentColor"><path fill-rule="evenodd" d="M21.05,33.1 L35.2,18.95l-2.3,-2.25 -11.85,11.85 -6,-6 -2.25,2.25ZM24,44q-4.1,0 -7.75,-1.575 -3.65,-1.575 -6.375,-4.3 -2.725,-2.725 -4.3,-6.375Q4,28.1 4,24q0,-4.15 1.575,-7.8 1.575,-3.65 4.3,-6.35 2.725,-2.7 6.375,-4.275Q19.9,4 24,4q4.15,0 7.8,1.575 3.65,1.575 6.35,4.275 2.7,2.7 4.275,6.35Q44,19.85 44,24q0,4.1 -1.575,7.75 -1.575,3.65 -4.275,6.375t-6.35,4.3Q28.15,44 24,44Z"/></svg><svg class="vico pass" viewBox="0 0 48 48" fill="currentColor"><path fill-rule="evenodd" d="M21.05,33.1 L35.2,18.95l-2.3,-2.25 -11.85,11.85 -6,-6 -2.25,2.25ZM24,44q-4.1,0 -7.75,-1.575 -3.65,-1.575 -6.375,-4.3 -2.725,-2.725 -4.3,-6.375Q4,28.1 4,24q0,-4.15 1.575,-7.8 1.575,-3.65 4.3,-6.35 2.725,-2.7 6.375,-4.275Q19.9,4 24,4q4.15,0 7.8,1.575 3.65,1.575 6.35,4.275 2.7,2.7 4.275,6.35Q44,19.85 44,24q0,4.1 -1.575,7.75 -1.575,3.65 -4.275,6.375t-6.35,4.3Q28.15,44 24,44Z"/></svg><svg class="vico pass" viewBox="0 0 48 48" fill="currentColor"><path fill-rule="evenodd" d="M21.05,33.1 L35.2,18.95l-2.3,-2.25 -11.85,11.85 -6,-6 -2.25,2.25ZM24,44q-4.1,0 -7.75,-1.575 -3.65,-1.575 -6.375,-4.3 -2.725,-2.725 -4.3,-6.375Q4,28.1 4,24q0,-4.15 1.575,-7.8 1.575,-3.65 4.3,-6.35 2.725,-2.7 6.375,-4.275Q19.9,4 24,4q4.15,0 7.8,1.575 3.65,1.575 6.35,4.275 2.7,2.7 4.275,6.35Q44,19.85 44,24q0,4.1 -1.575,7.75 -1.575,3.65 -4.275,6.375t-6.35,4.3Q28.15,44 24,44Z"/></svg></span>
+        <span class="checks" title="Basic · Device · Strong, all pass"></span>
+      </div></div>
+
+      <div class="grp"><div class="lbl" data-i="sec_doctor">Diagnostics</div><div class="card">
+        <div class="row"><div class="txt"><div class="h" data-i="doc_kb">Keybox</div><div class="s" id="docKbSub">—</div></div><span class="badge" id="docKbBadge">…</span></div>
+        <div class="row"><div class="txt"><div class="h" data-i="doc_fp">Fingerprint</div><div class="s" id="docFpSub">—</div></div><span class="badge" id="docFpBadge">…</span></div>
+        <div class="row"><div class="txt"><div class="h" data-i="doc_zy">Zygisk injection</div><div class="s" id="docZySub">GMS · DroidGuard</div></div><span class="badge" id="docZyBadge">…</span></div>
+        <div class="row"><div class="txt"><div class="h" data-i="doc_tee">TEESimulator</div><div class="s" id="docTeeSub">—</div></div><span class="badge" id="docTeeBadge">…</span></div>
+        <div class="docbtns"><button class="pill" id="docRefresh" data-i="doc_refresh">Refresh</button><button class="pill solid" id="docFix" data-i="doc_fix">Repair</button></div>
       </div></div>
 
       <div class="grp"><div class="lbl" data-i="sec_auto">Automatic</div><div class="card">
@@ -316,7 +337,7 @@ section[hidden]{display:none}
       <div class="grp"><div class="lbl" data-i="sec_set">Settings</div><div class="card">
         <div class="row tap" data-k="check every interval" data-toast="Check interval">
           <div class="ic indigo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
-          <div class="txt"><div class="h" data-i="int_t">Check every</div></div><span class="val">60 min</span>
+          <div class="txt"><div class="h" data-i="check_t">Checks &amp; repair</div></div><span class="val" id="checkRowVal">60 min · Both</span>
           <span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
         </div>
         <div class="row tap" id="targetRow" data-k="target apps mode keybox">
@@ -324,11 +345,28 @@ section[hidden]{display:none}
           <div class="txt"><div class="h" data-i="pak_t">Target apps</div><div class="s" data-i="tgt_s">Apps, mode, keybox &amp; security patch</div></div>
           <span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
         </div>
+        <div class="row tap" id="patchRow">
+          <div class="ic red"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.5 3.5 8.5 8 9 4.5-.5 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></div>
+          <div class="txt"><div class="h" data-i="patch">Security patch</div><div class="s" id="patchRowSub">Auto</div></div>
+          <span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
+        </div>
         <div class="row tap" data-k="collect logs diagnostic" data-toast="Collecting logs…">
           <div class="ic slate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v12H5.2L4 17.2z"/><path d="M8 9h8M8 12h5"/></svg></div>
           <div class="txt"><div class="h" data-i="logs">Collect logs</div><div class="s" data-i="logs_s">Save a diagnostic bundle</div></div>
           <span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
         </div>
+        <div class="row tap" id="logsRow">
+          <div class="ic slate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg></div>
+          <div class="txt"><div class="h" data-i="logs_view">View logs</div><div class="s" data-i="logs_view_s">autopif · boot · reset · module</div></div>
+          <span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
+        </div>
+        <div class="row"><div class="txt"><div class="h" data-i="accent_t">Accent color</div></div><div class="accsw" id="accSwatches">
+          <button class="accdot" data-acc="blue" style="background:#1b6ef3" aria-label="Blue"></button>
+          <button class="accdot" data-acc="green" style="background:#1aa65a" aria-label="Green"></button>
+          <button class="accdot" data-acc="purple" style="background:#8a4dff" aria-label="Purple"></button>
+          <button class="accdot" data-acc="orange" style="background:#f5820b" aria-label="Orange"></button>
+          <button class="accdot" data-acc="red" style="background:#e5484d" aria-label="Red"></button>
+        </div></div>
       </div></div>
 
       <div class="grp"><div class="lbl" data-i="sec_comm">Community &amp; support</div><div class="card">
@@ -349,7 +387,7 @@ section[hidden]{display:none}
         </a>
       </div></div>
 
-      <div class="note" id="footLabel" style="text-align:center;padding-top:14px">AlwaysStrong v1.0.6 · TEE-Simulator-RS + PlayIntegrityFork</div>
+      <div class="note" id="footLabel" style="text-align:center;padding-top:14px">DoctorStrong v1.0.6 · TEE-Simulator-RS + PlayIntegrityFork</div>
     </section>
 
     <section id="pgAdv" hidden>
@@ -364,9 +402,10 @@ section[hidden]{display:none}
         </div>
         <div class="row tap" id="betaHead" data-k="beta fingerprints pixel">
           <div class="ic indigo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 2.6 5.3 5.9.9-4.2 4.1 1 5.9L12 21.5 6.7 18.2l1-5.9L3.5 8.2l5.9-.9z"/></svg></div>
-          <div class="txt"><div class="h" data-i="beta_t">Beta fingerprints</div><div class="s" data-i="beta_s">Pixel 6a (bluejay) is the recommended pick</div></div>
+          <div class="txt"><div class="h" data-i="beta_t">Beta fingerprints</div><div class="s" data-i="beta_s">cubs · kodiak · verified STRONG</div></div>
           <span class="chev rot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
         </div>
+        <div class="search" style="margin:12px 18px 4px"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="betaSearch" type="search" data-iph="beta_search" placeholder="Search fingerprints" autocomplete="off"></div>
         <div class="acc" id="betaAcc"></div>
       </div></div>
 
@@ -397,6 +436,11 @@ section[hidden]{display:none}
           <div class="ic indigo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></svg></div>
           <div class="txt"><div class="h" data-i="wv_t">Widevine L1 fix</div><div class="s" id="wvSub" data-i="wv_s">Qualcomm only · tap to restore L1</div></div>
           <span class="pill solid" id="wvBtn" data-i="wv_run">Run</span>
+        </div>
+        <div class="row tap" id="bootHashRow">
+          <div class="ic slate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 7 20M17 4l-2 16M4 9h17M3 15h17"/></svg></div>
+          <div class="txt"><div class="h" data-i="boothash_t">Boot hash</div><div class="s" id="bootHashSub" data-i="boothash_auto">Auto (from vbmeta partition)</div></div>
+          <span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
         </div>
       </div></div>
 
@@ -463,16 +507,57 @@ section[hidden]{display:none}
     </div>
   </div>
 
+  <!-- Log viewer -->
+  <div class="modal" id="logsModal" hidden>
+    <div class="dialog">
+      <div class="dhead"><div class="dt" data-i="logs_view">View logs</div><button class="ib" id="logsClose" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6 18 18M18 6 6 18"/></svg></button></div>
+      <div class="dbody">
+        <div class="logtabs" id="logsTabs">
+          <button class="pill solid" data-log="autopif">autopif</button>
+          <button class="pill" data-log="boot">boot</button>
+          <button class="pill" data-log="reset">reset</button>
+          <button class="pill" data-log="module">module</button>
+        </div>
+        <pre class="logview" id="logsBody">…</pre>
+        <div class="srow" style="justify-content:flex-end;gap:10px;border-top:0;padding-top:16px"><button class="pill" id="logsRefresh" data-i="doc_refresh">Refresh</button><button class="pill solid" id="logsCopy" data-i="logs_copy">Copy</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Keybox repo overlay (kowx712) -->
+  <div id="kbRepoOverlay">
+    <div style="display:flex;justify-content:flex-end;padding:10px 14px;flex-shrink:0"><button class="ib" id="kbRepoClose" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6 18 18M18 6 6 18"/></svg></button></div>
+    <div id="kbRepoLoading" class="beta-loading" style="flex:1"><span class="spin"></span><span data-i="kb_repo_loading">Loading repository…</span></div>
+    <div id="kbRepoHost" style="flex:1;min-height:0;display:flex"></div>
+  </div>
+
+  <!-- Boot hash -->
+  <div class="modal" id="bootHashModal" hidden>
+    <div class="dialog">
+      <div class="dhead"><div class="dt" data-i="boothash_t2">Boot hash</div><button class="ib" id="bootHashClose" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6 18 18M18 6 6 18"/></svg></button></div>
+      <div class="dbody">
+        <p class="sd" data-i="boothash_desc">Override ro.boot.vbmeta.digest. Empty = automatic (real / cached / vbmeta partition).</p>
+        <p class="sd" id="bootHashCur">—</p>
+        <input class="inp" id="bootHashInp" style="width:100%;text-align:left;font-family:ui-monospace,monospace" placeholder="64 hex chars" autocomplete="off" spellcheck="false">
+        <div class="srow" style="justify-content:flex-end;gap:10px;border-top:0;padding-top:16px"><button class="pill" id="bootHashClear" data-i="boothash_clear">Clear</button><button class="pill solid" id="bootHashSave" data-i="done">Done</button></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Security patch popup (centred) -->
   <div class="modal" id="patchModal" hidden>
     <div class="dialog">
       <div class="dhead"><div class="dt" data-i="patch">Security patch</div><button class="ib" id="patchClose" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6 18 18M18 6 6 18"/></svg></button></div>
       <div class="dbody">
         <p class="sd" data-i="patch_desc">The attested patch follows the fingerprint. Override a partition only if an app needs it.</p>
+        <div class="srow"><div class="nm"><span data-i="pmode_t">Mode</span><small data-i="pmode_s">Auto follows fingerprint · Safe rolls one month back · Pinned fixes a date</small></div><div style="display:flex;gap:8px;flex-shrink:0" id="patchModes"><button class="pill patch-mode" data-pm="auto" data-i="pm_auto">Auto</button><button class="pill patch-mode" data-pm="safe" data-i="pm_safe">Safe</button><button class="pill patch-mode" data-pm="pin" data-i="pm_pin">Pinned</button><button class="pill patch-mode" data-pm="off" data-i="pm_off">Off</button></div></div>
+        <div class="srow"><div class="nm"><span data-i="pall_t">All partitions</span><small data-i="pall_s">Global override when a partition is empty</small></div><input class="pin-inp" id="patchAllInp" style="width:118px;flex-shrink:0" inputmode="numeric" autocomplete="off" placeholder="YYYY-MM-DD"><button class="pill solid" id="patchAllBtn" data-i="pall_apply">Apply</button></div>
         <div class="srow"><div class="nm"><span data-i="spp_t">Spoof security patch</span><small data-i="spp_s2">Set the system patch to the attested value</small></div><label class="sw"><input type="checkbox"><span class="sl"></span></label></div>
-        <div class="srow"><div class="nm" data-i="psys_t">System</div><input class="inp" value="2026-09-05" inputmode="numeric"></div>
-        <div class="srow"><div class="nm" data-i="pven_t">Vendor</div><input class="inp" value="2026-09-05" inputmode="numeric"></div>
-        <div class="srow"><div class="nm" data-i="pboot_t">Boot</div><input class="inp" value="2026-09-05" inputmode="numeric"></div>
+        <div class="srow"><div class="nm"><span data-i="safe_t">Rolling safe patch</span><small data-i="safe_s">Hold the attested patch one month behind (previous month, day 05) so a fresh Google ban cannot hit it</small></div><label class="sw"><input type="checkbox" id="safePatchSw" checked><span class="sl"></span></label></div>
+        <div class="srow"><div class="nm"><span data-i="pin_t">Pin patch date</span><small data-i="pin_s">Optional YYYY-MM-DD override; empty follows the rolling safe date</small></div><input class="pin-inp" id="patchPinInp" inputmode="numeric" autocomplete="off"></div>
+        <div class="srow"><div class="nm" data-i="psys_t">System</div><input class="inp" value="" inputmode="numeric"></div>
+        <div class="srow"><div class="nm" data-i="pven_t">Vendor</div><input class="inp" value="" inputmode="numeric"></div>
+        <div class="srow"><div class="nm" data-i="pboot_t">Boot</div><input class="inp" value="" inputmode="numeric"></div>
         <div class="srow" style="justify-content:flex-end;gap:10px;border-top:0;padding-top:16px"><button class="pill" id="patchFill" data-i="patch_fill">Fill from fingerprint</button><button class="pill solid" id="patchDone" data-i="done">Done</button></div>
       </div>
     </div>
@@ -510,12 +595,31 @@ section[hidden]{display:none}
     </div>
   </div>
 
+  <!-- Keybox library -->
+  <div class="modal" id="kblibModal" hidden>
+    <div class="dialog">
+      <div class="dhead"><div class="dt" data-i="kb_lib_t">Keybox library</div><button class="ib" id="kblibClose" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6 18 18M18 6 6 18"/></svg></button></div>
+      <div class="dbody">
+        <div class="applist" id="kblibList"></div>
+        <div class="applbl" data-i="kb_ent_t" style="margin-top:16px">Custom sources</div>
+        <div class="applist" id="kbEntries"></div>
+        <div id="kbEntForm" style="display:none;margin-top:10px">
+          <input class="inp" id="kbEntName" style="width:100%;text-align:left;margin-bottom:8px" placeholder="Name" autocomplete="off">
+          <input class="inp" id="kbEntUrl" style="width:100%;text-align:left;margin-bottom:8px" placeholder="https://…" autocomplete="off">
+          <div style="display:flex;gap:8px;align-items:center"><select id="kbEntFmt" class="inp" style="flex:1;text-align:left"><option value="plain">plain (direct .xml)</option><option value="xxd">xxd → base64 (.extra)</option></select><button class="pill" id="kbEntCancel" data-i="fm_cancel">Cancel</button><button class="pill solid" id="kbEntSave" data-i="done">Done</button></div>
+        </div>
+        <div class="srow" style="justify-content:flex-end;gap:8px;border-top:0;padding-top:12px;flex-wrap:wrap"><button class="pill" id="kbEntAdd" data-i="kb_ent_add">Add source</button><button class="pill" id="kbEntExport" data-i="kb_ent_exp">Export</button><button class="pill" id="kbEntImport" data-i="kb_ent_imp">Import</button></div>
+        <div class="srow" style="justify-content:flex-end;gap:10px;border-top:0;padding-top:16px"><button class="pill solid" id="kblibDone" data-i="done">Done</button></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Check interval editor -->
   <div class="modal" id="ivModal" hidden>
     <div class="dialog">
-      <div class="dhead"><div class="dt" data-i="iv_title">Check interval</div><button class="ib" id="ivClose" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6 18 18M18 6 6 18"/></svg></button></div>
+      <div class="dhead"><div class="dt" data-i="check_t">Checks &amp; repair</div><button class="ib" id="ivClose" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6 18 18M18 6 6 18"/></svg></button></div>
       <div class="dbody">
-        <p class="sd" data-i="iv_desc">How often AlwaysStrong re-checks the keybox and fingerprint.</p>
+        <p class="sd" data-i="iv_desc">How often DoctorStrong re-checks the keybox and fingerprint, and when it auto-repairs a lost STRONG.</p>
         <div id="ivPresets" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 2px 14px">
           <button class="pill" data-min="15">15 min</button>
           <button class="pill" data-min="30">30 min</button>
@@ -524,6 +628,13 @@ section[hidden]{display:none}
           <button class="pill" data-min="360">6 h</button>
           <button class="pill" data-min="720">12 h</button>
         </div>
+        <div class="applbl" data-i="repair_t" style="margin-top:2px">Repair schedule</div>
+        <div id="repairModes" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 2px 10px">
+          <button class="pill repair-mode" data-rm="interval" data-i="rm_interval">Every interval</button>
+          <button class="pill repair-mode" data-rm="loss" data-i="rm_loss">When STRONG is lost</button>
+          <button class="pill repair-mode" data-rm="both" data-i="rm_both">Both</button>
+        </div>
+        <p class="sd" data-i="rm_desc">Repair only runs for fixable breakage (broken patch, missing/expired keybox).</p>
         <div class="srow"><div class="nm" data-i="iv_min">Minutes</div><input class="inp" id="ivInput" inputmode="numeric" value="60"></div>
         <div class="srow" style="justify-content:flex-end;gap:10px;border-top:0;padding-top:16px"><button class="pill solid" id="ivDone" data-i="done">Done</button></div>
       </div>

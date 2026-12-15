@@ -1,9 +1,28 @@
-# AlwaysStrong changelog
+# DoctorStrong changelog
+
+## v2.0.0
+
+First DoctorStrong release (fork of AlwaysStrong).
+
+**New**
+- **Rebranded to DoctorStrong** — module name, WebUI, Action banner, notifications and release zips (`DoctorStrong-<ver>.zip`). Internal module id and data paths unchanged, so settings/keyboxes carry over.
+- **Doctor diagnostics in the WebUI** — local health card (keybox incl. expiry, fingerprint vs safe patch, zygisk injection, TEESimulator) with one-tap **Repair**, plus a log viewer (autopif/boot/reset/module).
+- **Local integrity discs** — the WebUI top discs and the manager-list prefix now follow the local level (0 = below BASIC, 1 = BASIC, 2 = DEVICE, 3 = STRONG), not the mirror status string.
+- **Rolling safe security patch** — attested patch held one month behind the device clock (previous month, day 05) and rolled forward automatically, with an optional pinned override; per-partition System/Vendor/Boot overrides plus a global `all` override (TrickyAddon-style) live in the Security patch panel.
+- **Checks & repair** — one combined option: check interval plus repair schedule (every interval / when STRONG is lost / both, with a 5-minute watchdog throttled to one attempt per interval).
+- **Keybox library + repo** — browse/activate/backup/delete on-device keyboxes, restore the `.bak`, an embedded community Keybox Repo (kowx712 handshake/download protocol), and custom download sources (plain/xxd formats, export/import JSON) — gated to the Custom keybox toggle.
+- **Boot hash override** — set/clear `ro.boot.vbmeta.digest` from the WebUI; manual value wins over the bootloader/cached/partition-derived resolution in `service.sh`.
+- **Status notifications cover repair** — with the opt-in on, check and repair events post the current level; off means no system notifications at all.
+
+**Fixes**
+- **Bundled PIF set trimmed to verified-STRONG prints** (kodiak, cubs) after on-device testing showed the other QPR3 Beta/DEV fingerprints stall at BASIC or lose certification server-side; inject imports now normalize Fork-format files to the canonical inject-s format (stale `ro.*_first_api_level`, dialect flags) that previously made Play Protect reject the build.
+- **Installer no longer drops new files** — `customize.sh` now installs `safe_patch.sh`, `doctor.sh` and every shipped `pifs/*.prop`, and the build fails instead of shipping a zip missing required staged files.
+- **Doctor speed** — status checks no longer scan all of `/proc` per call (the WebUI froze for seconds on Refresh/Repair); zygisk detection uses ZygiskNext registration instead of maps paths that fd-loaded libs never show.
 
 ## v1.0.6.1
 
 **New**
-- **Status notification (opt-in, Advanced > Automatic, default off).** When on, AlwaysStrong posts one notification with the current integrity level (STRONG / DEVICE / BASIC / CHANGE KEY) after each hourly check and on every Action. It updates the same notification in place instead of stacking new ones, and only re-posts when the level actually changes, so it never spams. Posting it from the shell user keeps it visible on every root manager.
+- **Status notification (opt-in, Advanced > Automatic, default off).** When on, DoctorStrong posts one notification with the current integrity level (STRONG / DEVICE / BASIC / CHANGE KEY) after each hourly check and on every Action. It updates the same notification in place instead of stacking new ones, and only re-posts when the level actually changes, so it never spams. Posting it from the shell user keeps it visible on every root manager.
 
 **Fixes**
 - **Install no longer fails on some KernelSU-Next setups.** On a device whose root manager could not create its temp dir (the install log shows "/dev/tmp: No such file or directory"), busybox "mkdir -p" aborted on the root path and the install died with "extract failed". Module subdirectories are now created without that pitfall, and the optional helper binaries (aswatcher, asfetch) warn instead of aborting when they cannot be extracted, so the attestation core still installs.
@@ -33,7 +52,7 @@
 - PlayIntegrityFork v19.
 
 **Builds**
-- Three release zips: `AlwaysStrong-<ver>.zip` (default / Fork), `-inject.zip`, `-nopif.zip` (Lite), all on the patched TEESimulator-RS.
+- Three release zips: `DoctorStrong-<ver>.zip` (default / Fork), `-inject.zip`, `-nopif.zip` (Lite), all on the patched TEESimulator-RS.
 - Want a different keystore? The TrickyStoreOSS (`-TSOSS`) and TEESimulator-by-JingMatrix (`-TEESIM`) engines stay nightly-only, never in a release: grab a build from the [download table in docs/ADVANCED.md](https://gitlab.com/Evokerr/AlwaysStrong/-/blob/main/docs/ADVANCED.md#optional-keystore-engines--tsoss--teesim) or build with `./build.sh --engine trickystoreoss` / `--engine teesim`.
 
 ## v1.0.5
@@ -73,7 +92,7 @@
 - PlayIntegrityFork CI #623 (post-v18, Canary-print fixes), PlayIntegrityFix inject-s v4.9 (from v4.7). TEESimulator-RS kept at v6.0.1-307 per the Telegram poll.
 
 **Builds**
-- Three release zips: `AlwaysStrong-<ver>.zip` (default / Fork), `-inject.zip`, `-nopif.zip` (Lite). The TrickyStoreOSS and TEESimulator (JingMatrix) engines stay nightly-only, see `docs/ADVANCED.md`.
+- Three release zips: `DoctorStrong-<ver>.zip` (default / Fork), `-inject.zip`, `-nopif.zip` (Lite). The TrickyStoreOSS and TEESimulator (JingMatrix) engines stay nightly-only, see `docs/ADVANCED.md`.
 
 ## v1.0.4
 
@@ -93,7 +112,7 @@
 - PlayIntegrityFork v18, TEESimulator-RS v6.0.1-307.
 
 **Builds**
-- Releases ship three zips: `AlwaysStrong-<ver>.zip` (default), `-inject.zip`, `-nopif.zip` (Lite). The TrickyStoreOSS / TEESimulator (JingMatrix) engines are nightly-only — see `docs/ADVANCED.md`.
+- Releases ship three zips: `DoctorStrong-<ver>.zip` (default), `-inject.zip`, `-nopif.zip` (Lite). The TrickyStoreOSS / TEESimulator (JingMatrix) engines are nightly-only — see `docs/ADVANCED.md`.
 
 ## v1.0.3
 
@@ -113,7 +132,7 @@ New keybox mirror, a far more reliable fetcher, a custom-keybox file picker in t
 - **Faster fingerprint.** The fast native crawl (~10s) is primary; autopif4 — whose crawl stalls up to ~1 min on some devices — is the fallback.
 
 **ROM spoof**
-- The disable list now matches PlayIntegrityFork's current engines (adds `persist.sys.pp.*`, plus AOSPA / PixelOS / Afterlife detection). Uninstalling AlwaysStrong now restores the ROM's own spoof engines — the persist props it set are cleared on uninstall (only if still unchanged), so removing the module frees PixelProps / pihooks / entryhooks again.
+- The disable list now matches PlayIntegrityFork's current engines (adds `persist.sys.pp.*`, plus AOSPA / PixelOS / Afterlife detection). Uninstalling DoctorStrong now restores the ROM's own spoof engines — the persist props it set are cleared on uninstall (only if still unchanged), so removing the module frees PixelProps / pihooks / entryhooks again.
 
 **Keybox & status**
 - Moved to the new mirror: keybox from `http://evoker.qzz.io/key`, status from `/status`.

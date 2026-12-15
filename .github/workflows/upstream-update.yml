@@ -1,6 +1,6 @@
 name: Upstream auto-release
 
-# Weekly (and on-demand) check of every upstream AlwaysStrong bundles. What
+# Weekly (and on-demand) check of every upstream DoctorStrong bundles. What
 # happens next depends on WHICH upstream moved:
 #
 #   Release triggers — TEESimulator-RS, and each line's own Play Integrity engine
@@ -107,7 +107,7 @@ jobs:
           target_commitish: main
           name: ${{ steps.bump.outputs.new_ver }}
           body_path: RELEASE_NOTES.md
-          files: out/AlwaysStrong-*.zip
+          files: out/DoctorStrong-*.zip
           draft: false
           prerelease: false
           fail_on_unmatched_files: true
@@ -126,9 +126,9 @@ jobs:
             printf '{\n  "version": "%s",\n  "versionCode": %s,\n  "zipUrl": "https://github.com/%s/releases/download/%s/%s",\n  "changelog": "https://raw.githubusercontent.com/%s/main/CHANGELOG.md"\n}\n' \
               "$ver" "$code" "$GITHUB_REPOSITORY" "$tag" "$2" "$GITHUB_REPOSITORY" > "$1"
           }
-          write_manifest update.json        "AlwaysStrong-${ver}.zip"
-          write_manifest update-inject.json "AlwaysStrong-${ver}-inject.zip"
-          write_manifest update-nopif.json  "AlwaysStrong-${ver}-nopif.zip"
+          write_manifest update.json        "DoctorStrong-${ver}.zip"
+          write_manifest update-inject.json "DoctorStrong-${ver}-inject.zip"
+          write_manifest update-nopif.json  "DoctorStrong-${ver}-nopif.zip"
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add update.json update-inject.json update-nopif.json

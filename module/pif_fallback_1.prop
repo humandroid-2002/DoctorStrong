@@ -1,7 +1,7 @@
 MANUFACTURER=Google
-MODEL=Pixel 6a
-FINGERPRINT=google/bluejay_beta/bluejay:CANARY/ZP11.261016.008/16754936:user/release-keys
-PRODUCT=bluejay_beta
-DEVICE=bluejay
+MODEL=Pixel 11 Pro XL
+FINGERPRINT=google/kodiak_beta/kodiak:17/DP11.261109.008.A1/17161117:user/release-keys
+PRODUCT=kodiak_beta
+DEVICE=kodiak
 SECURITY_PATCH=2026-11-05
-DEVICE_INITIAL_SDK_INT=32
+DEVICE_INITIAL_SDK_INT=37

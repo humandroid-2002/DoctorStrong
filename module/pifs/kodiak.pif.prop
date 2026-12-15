@@ -1,0 +1,32 @@
+# Build Fields
+MANUFACTURER=Google
+MODEL=Pixel 11 Pro XL
+FINGERPRINT=google/kodiak_beta/kodiak:17/DP11.261109.008.A1/17161117:user/release-keys
+BRAND=google
+PRODUCT=kodiak_beta
+DEVICE=kodiak
+RELEASE=17
+ID=DP11.261109.008.A1
+INCREMENTAL=17161117
+TYPE=user
+TAGS=release-keys
+SECURITY_PATCH=2026-11-05
+DEVICE_INITIAL_SDK_INT=37
+
+# System Properties
+ro.build.fingerprint=google/kodiak_beta/kodiak:17/DP11.261109.008.A1/17161117:user/release-keys
+ro.build.id=DP11.261109.008.A1
+ro.product.device=kodiak
+ro.product.name=kodiak_beta
+ro.build.version.security_patch=2026-11-05
+ro.board.first_api_level=32
+ro.product.first_api_level=37
+
+# Advanced Settings
+spoofSignature=0
+spoofBuild=1
+spoofProps=1
+spoofProvider=0
+spoofVendingSdk=0
+spoofVendingFinger=0
+verboseLogs=3

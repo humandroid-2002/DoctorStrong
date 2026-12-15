@@ -4,7 +4,7 @@
 # Custom ROMs (LineageOS, EvolutionX, PixelOS, ...) ship their own pixel-prop /
 # pihook / entryhook spoofers that fight ours: they re-set Build.* every boot,
 # corrupt the attestation chain, and on STRONG checks the leaked extra hooks
-# get flagged. We disable the ROM engines so AlwaysStrong is the single
+# get flagged. We disable the ROM engines so DoctorStrong is the single
 # source of truth for the spoofed fingerprint.
 #
 # Opt-out:  rom_spoof_block=0 in alwaysstrong/config (WebUI Advanced tab).
@@ -47,7 +47,7 @@ done
 # persist.sys.pixelprops scheme for a Settings.Secure system service
 # (PlayIntegritySpoofService / AxSpoofManagerService). The spoof is OFF unless
 # spoof_pif_config is populated, and resetprop cannot see these, so the prop phase
-# below is a no-op on those builds. Clear the ROM's spoof config so AlwaysStrong is
+# below is a no-op on those builds. Clear the ROM's spoof config so DoctorStrong is
 # the only spoofer. Back up each non-empty value once (one file per key) so
 # uninstall.sh can restore it; a key already absent is left untouched. These keys
 # are Infinity-specific, so on any other ROM every get returns null and this is a

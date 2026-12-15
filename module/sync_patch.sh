@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# AlwaysStrong — keep the security patch level consistent across:
+# DoctorStrong — keep the security patch level consistent across:
 #   1. /data/adb/tricky_store/security_patch.txt  — the patch level TEESimulator
 #      stamps into the keystore hardware attestation. If this is missing or
 #      stale the verdict drops to DEVICE even with a good keybox.
@@ -20,6 +20,7 @@ esac
 [ -z "$MODPATH" ] && MODPATH="$PWD"
 CONFIG_DIR=/data/adb/tricky_store
 [ -f "$MODPATH/as_store.sh" ] && . "$MODPATH/as_store.sh"
+[ -f "$MODPATH/safe_patch.sh" ] && . "$MODPATH/safe_patch.sh"
 MODE="${1:-}"
 
 # --- find the dotted patch (YYYY-MM-DD) from a pif file -------------------
@@ -59,6 +60,21 @@ fi
 [ -z "$SP" ] && SP=$(getprop ro.build.version.security_patch 2>/dev/null)
 [ -z "$SP" ] && exit 1
 
+# Never attest the current (banned) month's patch. This is the last line of
+# defence for every source — auto, imported, beta or manual.
+if safe_patch_ok; then
+    SP=$(safe_patch_clamp "$SP")
+    for _pf in "$MODPATH/custom.pif.prop" "$MODPATH/pif.prop" \
+               "$CONFIG_DIR/custom.pif.prop" "$CONFIG_DIR/pif.prop"; do
+        [ -s "$_pf" ] && safe_patch_rewrite "$_pf"
+    done
+    unset _pf
+    if grep -q '^ATTEST=tee$' "$MODPATH/attest.sh" 2>/dev/null && \
+       [ -n "$SRC" ] && [ "$SRC" != /data/adb/pif.prop ]; then
+        cp -f "$SRC" /data/adb/pif.prop 2>/dev/null && chmod 644 /data/adb/pif.prop 2>/dev/null
+    fi
+fi
+
 # normalise: RAW = 8 digits, DOT = YYYY-MM-DD, PACKED = YYYYMMDD
 RAW=$(echo "$SP" | tr -cd '0-9')
 [ ${#RAW} -ne 8 ] && exit 1
@@ -71,11 +87,22 @@ DOT="$(echo "$RAW" | cut -c1-4)-$(echo "$RAW" | cut -c5-6)-$(echo "$RAW" | cut -
 # the attestation disagree and drops STRONG. Per-partition manual overrides from
 # the WebUI (System / Vendor / Boot, empty = the fingerprint date) sit on top.
 SYS="$DOT"; VEN="$DOT"; BOOT="$DOT"
-MAN_SYS=""; MAN_VEN=""; MAN_BOOT=""
+MAN_SYS=""; MAN_VEN=""; MAN_BOOT=""; MAN_ALL=""
 if [ -f "$MODPATH/patch_resolve.sh" ]; then
     . "$MODPATH/patch_resolve.sh"
     if command -v as_get >/dev/null 2>&1; then
-        MAN_SYS=$(as_get patch_system); MAN_VEN=$(as_get patch_vendor); MAN_BOOT=$(as_get patch_boot)
+        MAN_SYS=$(as_get patch_system); MAN_VEN=$(as_get patch_vendor); MAN_BOOT=$(as_get patch_boot); MAN_ALL=$(as_get patch_all)
+        if safe_patch_ok; then
+            [ -n "$MAN_SYS" ] && MAN_SYS=$(safe_patch_clamp "$MAN_SYS")
+            [ -n "$MAN_VEN" ] && MAN_VEN=$(safe_patch_clamp "$MAN_VEN")
+            [ -n "$MAN_BOOT" ] && MAN_BOOT=$(safe_patch_clamp "$MAN_BOOT")
+            [ -n "$MAN_ALL" ] && MAN_ALL=$(safe_patch_clamp "$MAN_ALL")
+        fi
+        # Global override (TrickyAddon `all=`): a partition with no manual
+        # value falls back to patch_all before the fingerprint date.
+        [ -z "$MAN_SYS" ] && MAN_SYS="$MAN_ALL"
+        [ -z "$MAN_VEN" ] && MAN_VEN="$MAN_ALL"
+        [ -z "$MAN_BOOT" ] && MAN_BOOT="$MAN_ALL"
     fi
     SYS=$(pr_partition "$MAN_SYS" "$DOT")
     VEN=$(pr_partition "$MAN_VEN" "$DOT")

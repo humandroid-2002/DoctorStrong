@@ -32,6 +32,11 @@ if [ "${ENGINE:-none}" = none ]; then
     [ -f "$MODPATH/lite_pif_sync.sh" ] && sh "$MODPATH/lite_pif_sync.sh" >/dev/null 2>&1
 else
     engine_enforce_spoof
+    # Refresh the TEESimulator global copy (/data/adb/pif.prop) too:
+    # sync_patch copies the active pif there, and a flag-only toggle
+    # otherwise leaves it stale (e.g. spoofVendingBuild still true there
+    # while the module pif already honours the UI override).
+    [ -f "$MODPATH/sync_patch.sh" ] && sh "$MODPATH/sync_patch.sh" boot >/dev/null 2>&1
 fi
 if command -v as_killpi >/dev/null 2>&1; then
     as_killpi

@@ -13,7 +13,7 @@
 MODDIR="${MODPATH:-$(dirname "$0")}"
 CFG=/data/adb/tricky_store
 
-# Callers pipe our stdout to `log -t AlwaysStrong-unify`, so just echo — a
+# Callers pipe our stdout to `log -t DoctorStrong-unify`, so just echo — a
 # log() wrapper that calls `log` would recurse into itself (functions shadow
 # same-named commands), not the Android log binary.
 log() { echo "$@"; }

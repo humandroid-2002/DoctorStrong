@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# AlwaysStrong — patch_resolve.sh
+# DoctorStrong — patch_resolve.sh
 # Helpers for the security-patch date. The attested patch is the ACTIVE
 # FINGERPRINT's own SECURITY_PATCH (what the pif.prop claims) — it is NOT bumped
 # to the current month: a Pixel fingerprint attests a specific patch, and pushing

@@ -33,7 +33,7 @@ engine_pif_targets() {
 engine_spoof_defaults() {
     # spoofVendingFinger spoofs the Play Store (Vending) fingerprint. On Android
     # 10–12L (device's REAL sdk ≤ 32) it breaks Play Integrity / GMS instead of
-    # helping — AlwaysStrong wouldn't pass there — so it defaults OFF on those
+    # helping — DoctorStrong wouldn't pass there — so it defaults OFF on those
     # releases; on Android 13+ (sdk 33+) it stays ON, it's part of reaching STRONG.
     # Keyed on the real android version, never the spoofed one. spoof.conf can still
     # override it per device (WebUI Advanced tab).

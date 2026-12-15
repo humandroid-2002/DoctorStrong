@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# AlwaysStrong — log collector.
+# DoctorStrong — log collector.
 #
 # Dumps a diagnostic bundle to /sdcard so a user can attach it to a GitHub
 # issue. Deliberately does NOT include the keybox contents (it holds private
@@ -32,7 +32,7 @@ KEY_HOST="${KEYBOX_BASE_URL:-http://evoker.qzz.io}"
 # unavailable (FBE still locked, work profile, unmounted) — fall back to the
 # config dir rather than reporting a path that does not exist.
 STAMP=$(date +%Y%m%d-%H%M%S 2>/dev/null)
-NAME="AlwaysStrong-log${STAMP:+-$STAMP}.txt"
+NAME="DoctorStrong-log${STAMP:+-$STAMP}.txt"
 OUT="/sdcard/$NAME"
 ( : > "$OUT" ) 2>/dev/null || OUT="$CFG/$NAME"
 
@@ -84,7 +84,7 @@ case "$ATTEST" in
 esac
 
 {
-echo "AlwaysStrong diagnostic log"
+echo "DoctorStrong diagnostic log"
 echo "generated: $(date 2>/dev/null)"
 
 sec "Module"
@@ -322,10 +322,10 @@ rm -rf "$NT"; trap - EXIT INT TERM
 
 sec "Module logs on disk"
 # logcat_cleanup.sh silences our own logcat tags at the source
-# (persist.log.tag.AlwaysStrong*=S) unless logcat_cleanup=0 is set, so the
-# logcat section below normally has NO AlwaysStrong lines by design — the
+# (persist.log.tag.DoctorStrong*=S) unless logcat_cleanup=0 is set, so the
+# logcat section below normally has NO DoctorStrong lines by design — the
 # on-disk copies are where the boot / hourly / watchdog messages live.
-for t in AlwaysStrong AlwaysStrong-boot AlwaysStrong-hourly; do echo "persist.log.tag.$t=$(getprop "persist.log.tag.$t")"; done
+for t in DoctorStrong DoctorStrong-boot DoctorStrong-hourly; do echo "persist.log.tag.$t=$(getprop "persist.log.tag.$t")"; done
 echo "--- autopif.log (fingerprint fetch)"; tail_or autopif.log "$AS_LOGS/autopif.log" 40
 echo "--- action-boot.log (first-boot Action)"; tail_or action-boot.log "$AS_LOGS/action-boot.log" 60
 echo "--- action-reset.log (Reset to defaults)"; tail_or action-reset.log "$AS_LOGS/action-reset.log" 40
@@ -342,7 +342,7 @@ sec "logcat (our tags, last 200 lines)"
 # -t 3000 reads only the tail of the ring buffer; a full `logcat -d` dump can be
 # tens of MB and takes seconds, which is most of the button's perceived lag.
 # PIF/Native + PIF/Java are PlayIntegrityFork's tags, plain "PIF" is inject-s.
-bounded 10 logcat -d -t 3000 2>/dev/null | grep -iE 'AlwaysStrong|TEESimulator|TrickyStoreOSS|tricky_store|aswatcher|libinject|PlayIntegrity|[^A-Za-z]PIF[/: ]' | tail -200
+bounded 10 logcat -d -t 3000 2>/dev/null | grep -iE 'DoctorStrong|TEESimulator|TrickyStoreOSS|tricky_store|aswatcher|libinject|PlayIntegrity|[^A-Za-z]PIF[/: ]' | tail -200
 
 sec "dmesg (our tags)"
 bounded 8 dmesg 2>/dev/null | grep -iE 'TEESimulator|TrickyStoreOSS|tricky_store|aswatcher' | tail -40

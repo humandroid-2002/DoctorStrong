@@ -1,9 +1,9 @@
 #!/system/bin/sh
-# Scan installed modules for known conflicts with AlwaysStrong and disable
+# Scan installed modules for known conflicts with DoctorStrong and disable
 # them. Called at install time (customize.sh) AND on every boot (service.sh),
-# because users do install conflicting modules after AlwaysStrong is already
+# because users do install conflicting modules after DoctorStrong is already
 # in place, and the symptoms (TEE getting hooked twice, target.txt fights,
-# zygisk double-hooks) look like AlwaysStrong is broken.
+# zygisk double-hooks) look like DoctorStrong is broken.
 #
 # Disabling rather than deleting on every boot: the user's root manager
 # may already have processed the module list; a `disable` marker is honored

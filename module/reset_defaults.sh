@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# AlwaysStrong — reset the WebUI-tunable settings to a fresh-install state.
+# DoctorStrong — reset the WebUI-tunable settings to a fresh-install state.
 #
 # Called from the WebUI (Advanced → Reset to defaults) and usable from a root
 # shell:  sh /data/adb/modules/tricky_store/reset_defaults.sh

@@ -24,7 +24,7 @@ CONFIG_DIR=/data/adb/tricky_store
 if [ -f "$MODDIR/engine.sh" ]; then
     . "$MODDIR/engine.sh"
 else
-    log -t "AlwaysStrong" "engine.sh missing — no fingerprint handling this boot"
+    log -t "DoctorStrong" "engine.sh missing — no fingerprint handling this boot"
     engine_autopif()       { return 1; }
     engine_install_pif()   { return 1; }
     engine_enforce_spoof() { return 0; }
@@ -150,19 +150,19 @@ as_on hide_rom_markers && \
 
 _src=$(sed -n 's/^author=//p' "$MODDIR/module.prop" 2>/dev/null)
 case "$_src" in *[Ee]vokerr*) ;; *)
-  sed -i 's/^description=.*/description=⚠️ UNOFFICIAL BUILD — get the real one: gitlab.com\/Evokerr\/AlwaysStrong/' "$MODDIR/module.prop" 2>/dev/null
-  log -t "AlwaysStrong" "unofficial build detected"
+  sed -i 's/^description=.*/description=⚠️ UNOFFICIAL BUILD — get the real one: gitlab.com\/Evokerr\/DoctorStrong/' "$MODDIR/module.prop" 2>/dev/null
+  log -t "DoctorStrong" "unofficial build detected"
 ;; esac
 
 # --- Conflict re-scan on every boot ---
-# A user can install a conflicting module AFTER they've installed AlwaysStrong
+# A user can install a conflicting module AFTER they've installed DoctorStrong
 # (the install-time scan in customize.sh only fires once). Re-run the same
 # disable-known-conflicts pass at every boot so a fresh install of e.g.
 # playintegrityfix doesn't silently break our hooks.
 if [ -x "$MODDIR/conflict_scan.sh" ]; then
     MODPATH="$MODDIR" sh "$MODDIR/conflict_scan.sh" >/dev/null 2>&1
     n=$?
-    [ "$n" -gt 0 ] && log -t "AlwaysStrong" "disabled $n conflicting module(s) at boot"
+    [ "$n" -gt 0 ] && log -t "DoctorStrong" "disabled $n conflicting module(s) at boot"
 fi
 
 # --- Wait for boot, then start TEE simulator ---
@@ -208,7 +208,7 @@ if [ -x "$AS_BIN" ]; then
     {
         sleep 5
         "$AS_BIN" &
-        log -t "AlwaysStrong" "aswatcher launched ($AS_ABI)"
+        log -t "DoctorStrong" "aswatcher launched ($AS_ABI)"
     } &
 fi
 
@@ -233,10 +233,11 @@ fi
 # --- VBMeta digest (deferred, bounded) ---
 # After a bootloader unlock ro.boot.vbmeta.digest reads 0000…, which boot-hash
 # detectors flag. Resolve a valid 64-hex digest with a priority chain:
-#   1. a valid non-zero value the bootloader already reports -> keep it (real).
-#   2. our cached value (state key 'boot_hash') -> stable across boots, and skips
+#   1. a manual WebUI override (config key 'boot_hash') -> always wins.
+#   2. a valid non-zero value the bootloader already reports -> keep it (real).
+#   3. our cached value (state key 'boot_hash') -> stable across boots, and skips
 #      re-reading the partition (that read can stall early boot on some Xiaomis).
-#   3. sha256 of the vbmeta partition -> deterministic from THIS device, so it is
+#   4. sha256 of the vbmeta partition -> deterministic from THIS device, so it is
 #      stable every boot; computed once, then cached.
 {
 sleep 60
@@ -246,7 +247,13 @@ _valid_hash() {   # 64 hex chars, not all zero
     case "$1" in *[!0]*) return 0 ;; *) return 1 ;; esac
 }
 _cur=$(resetprop ro.boot.vbmeta.digest 2>/dev/null | tr 'A-F' 'a-f' | tr -d ' \t\r\n')
-if ! _valid_hash "$_cur"; then
+_manual=""
+command -v as_get >/dev/null 2>&1 && _manual=$(as_get boot_hash 2>/dev/null | tr 'A-F' 'a-f' | tr -d ' \t\r\n')
+if _valid_hash "$_manual"; then
+    resetprop -n ro.boot.vbmeta.digest "$_manual"
+    log -t "DoctorStrong" "VBMeta digest set: $(printf '%s' "$_manual" | cut -c1-16)... (manual)"
+    [ "$ATTEST" = teesim ] && command -v teesim_gen_config >/dev/null 2>&1 && teesim_gen_config
+elif ! _valid_hash "$_cur"; then
     _bh=""
     if command -v st_get >/dev/null 2>&1; then
         _cached=$(st_get boot_hash | tr 'A-F' 'a-f' | tr -d ' \t\r\n')
@@ -264,7 +271,7 @@ if ! _valid_hash "$_cur"; then
     if _valid_hash "$_bh"; then
         command -v st_set >/dev/null 2>&1 && st_set boot_hash "$_bh"
         resetprop -n ro.boot.vbmeta.digest "$_bh"
-        log -t "AlwaysStrong" "VBMeta digest set: $(printf '%s' "$_bh" | cut -c1-16)... (resolved)"
+        log -t "DoctorStrong" "VBMeta digest set: $(printf '%s' "$_bh" | cut -c1-16)... (resolved)"
         # The digest is the TEESimulator verifiedBootHash override. The daemon
         # harvested before this resolved, so push a fresh config/override now
         # instead of waiting for the hourly tick (no-op on the other engines).
@@ -293,11 +300,11 @@ fi
     while true; do
         sleep 120
         if ! attest_alive; then
-            log -t "AlwaysStrong" "attestation daemon died, restarting..."
+            log -t "DoctorStrong" "attestation daemon died, restarting..."
             attest_start
         fi
         if [ -x "$AS_BIN" ] && ! pidof aswatcher >/dev/null 2>&1; then
-            log -t "AlwaysStrong" "aswatcher died, restarting..."
+            log -t "DoctorStrong" "aswatcher died, restarting..."
             "$AS_BIN" &
         fi
     done
@@ -335,7 +342,7 @@ if [ ! -f "$MODDIR/.bootstrapped" ]; then
         j=$((j+1)); [ $j -gt 6 ] && break
         sleep 2
     done
-    log -t "AlwaysStrong-boot" "first boot: auto-pressing Action"
+    log -t "DoctorStrong-boot" "first boot: auto-pressing Action"
 
     # Run action.sh under busybox ash: its `set +o standalone` line needs ash,
     # and toybox sh (some ROMs' default) aborts there. Fall back to plain sh
@@ -352,7 +359,7 @@ if [ ! -f "$MODDIR/.bootstrapped" ]; then
     fi
 
     touch "$MODDIR/.bootstrapped"
-    log -t "AlwaysStrong-boot" "first boot: Action done"
+    log -t "DoctorStrong-boot" "first boot: Action done"
 }&
 fi
 
@@ -365,7 +372,7 @@ fi
 # STRONG flags. No-op on the other lines and when no PIF is installed; the hourly
 # loop keeps it in sync from there.
 if grep -q '^ENGINE=none' "$MODDIR/engine.sh" 2>/dev/null; then
-    { sleep 90; sh "$MODDIR/lite_pif_sync.sh" 2>&1 | log -t "AlwaysStrong-boot"; } &
+    { sleep 90; sh "$MODDIR/lite_pif_sync.sh" 2>&1 | log -t "DoctorStrong-boot"; } &
 fi
 
 # --- Hourly refresh (fingerprint + keybox, each toggle-able from WebUI) --
@@ -376,6 +383,50 @@ fi
 # Keybox-only restarts PI when it actually changed (exit 0); fingerprint
 # updates are picked up naturally on the next PI invocation, so we don't
 # kick running banking apps for cosmetic refreshes.
+
+# --- Doctor watchdog (Repair schedule: loss / both) -------------------------
+# Polls the local level every 5 min and runs doctor fix promptly when it
+# drops below STRONG for a fixable reason (patch broken, keybox
+# missing/expired), instead of waiting for the interval tick below.
+# Attempts are throttled to at most once per interval_sec (state
+# doctor_last_fix), so an unfixable/server-capped verdict cannot spin
+# the fetchers. In interval-only mode this block idles (one cheap
+# config read per poll).
+{
+    while true; do
+        sleep 300
+        _cmode=$(as_get check_mode 2>/dev/null)
+        case "$_cmode" in loss|both) ;; *) continue ;; esac
+        [ -x "$MODDIR/doctor.sh" ] || continue
+        _dst=$(sh "$MODDIR/doctor.sh" status 2>/dev/null)
+        _dlv=$(printf '%s\n' "$_dst" | sed -n 's/^level=//p' | head -1)
+        if [ "$_dlv" = 3 ]; then
+            st_set doctor_last_fix 0 2>/dev/null
+            continue
+        fi
+        _dpok=$(printf '%s\n' "$_dst" | sed -n 's/^patch_ok=//p' | head -1)
+        _dkb=$(printf '%s\n' "$_dst" | sed -n 's/^kb_present=//p' | head -1)
+        _dexp=$(printf '%s\n' "$_dst" | sed -n 's/^kb_expires=//p' | head -1)
+        _dtoday=$(date '+%Y-%m-%d' 2>/dev/null)
+        _fix=0
+        [ "$_dpok" = 0 ] && _fix=1
+        [ "$_dkb" = 0 ] && _fix=1
+        case "$_dexp" in ????-??-??)
+            [ "$(printf '%s\n%s\n' "$_dexp" "$_dtoday" | LC_ALL=C sort | head -n1)" = "$_dexp" ] && _fix=1 ;;
+        esac
+        unset _dst _dlv _dpok _dkb _dexp _dtoday
+        [ "$_fix" = 0 ] && continue
+        _now=$(date +%s 2>/dev/null); _last=$(st_get doctor_last_fix 2>/dev/null)
+        case "$_now" in ''|*[!0-9]*) continue ;; esac
+        case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+        [ $((_now - _last)) -lt "$(as_int interval_sec 3600)" ] && continue
+        st_set doctor_last_fix "$_now" 2>/dev/null
+        log -t "DoctorStrong-watchdog" "doctor: below STRONG with fixable breakage — repairing"
+        sh "$MODDIR/doctor.sh" fix 2>&1 | log -t "DoctorStrong-watchdog"
+        [ -x "$MODDIR/status_fetch.sh" ] && sh "$MODDIR/status_fetch.sh" >/dev/null 2>&1
+        unset _cmode _now _last _fix
+    done
+} &
 {
     export MODPATH="$MODDIR"
     # Interval is user-configurable from the WebUI. Default 1h, floor 60s so a
@@ -433,12 +484,12 @@ fi
             FP_DONE=0
             if [ -x "$MODDIR/pif_native_fetch.sh" ]; then
                 sh "$MODDIR/pif_native_fetch.sh" >"$AS_LOGS/autopif.log" 2>&1 && FP_DONE=1
-                cat "$AS_LOGS/autopif.log" 2>/dev/null | log -t "AlwaysStrong-hourly"
+                cat "$AS_LOGS/autopif.log" 2>/dev/null | log -t "DoctorStrong-hourly"
             fi
             if [ "$FP_DONE" = 0 ]; then
-                engine_autopif 2>&1 | log -t "AlwaysStrong-hourly"
+                engine_autopif 2>&1 | log -t "DoctorStrong-hourly"
             fi
-            [ -f "$MODDIR/sync_patch.sh" ] && sh "$MODDIR/sync_patch.sh" 2>&1 | log -t "AlwaysStrong-hourly"
+            [ -f "$MODDIR/sync_patch.sh" ] && sh "$MODDIR/sync_patch.sh" 2>&1 | log -t "DoctorStrong-hourly"
             # upstream's fetcher resets these to a WEAK config (Fork's
             # migrate.sh writes spoofProvider=1 / spoofVendingFinger=0), which
             # would silently drop the verdict an hour after boot.
@@ -448,20 +499,49 @@ fi
             # own standalone PlayIntegrityFork, mirror its fingerprint into the
             # attested identity and re-assert the STRONG spoof flags it keeps
             # resetting (spoofVendingFinger 1 -> 0). No-op with no PIF present.
-            sh "$MODDIR/lite_pif_sync.sh" 2>&1 | log -t "AlwaysStrong-hourly"
+            sh "$MODDIR/lite_pif_sync.sh" 2>&1 | log -t "DoctorStrong-hourly"
         fi
         if ! as_on custom_keybox && as_on auto_keybox && [ -x "$MODDIR/keybox_fetch.sh" ]; then
             kbout=$(sh "$MODDIR/keybox_fetch.sh" 2>&1)
             kbrc=$?
-            [ -n "$kbout" ] && echo "$kbout" | log -t "AlwaysStrong-hourly"
+            [ -n "$kbout" ] && echo "$kbout" | log -t "DoctorStrong-hourly"
             if [ "$kbrc" = "0" ]; then
-                log -t "AlwaysStrong-hourly" "keybox updated, restarting PI"
+                log -t "DoctorStrong-hourly" "keybox updated, restarting PI"
                 as_killpi
             fi
         fi
+        # Doctor repair pass: the auto refresh above skips custom_pif /
+        # custom_keybox by design, so a broken custom identity or an
+        # expired/missing keybox would sit unrepaired until a manual
+        # Action. When the local level is below STRONG for a FIXABLE
+        # reason (patch broken, keybox missing/expired), run doctor fix
+        # once per tick; doctor fix itself respects the custom flags
+        # (clamps a custom patch, never overwrites a custom keybox).
+        # A merely allowlist-capped level (e.g. a BASIC-only fingerprint)
+        # is not fixable locally, so it does not trigger a repair loop.
+        _cmode=$(as_get check_mode 2>/dev/null); case "$_cmode" in interval|both) ;; *) _cmode="" ;; esac
+        if [ -n "$_cmode" ] && [ -x "$MODDIR/doctor.sh" ]; then
+            _dst=$(sh "$MODDIR/doctor.sh" status 2>/dev/null)
+            _dlv=$(printf '%s\n' "$_dst" | sed -n 's/^level=//p' | head -1)
+            _dpok=$(printf '%s\n' "$_dst" | sed -n 's/^patch_ok=//p' | head -1)
+            _dkb=$(printf '%s\n' "$_dst" | sed -n 's/^kb_present=//p' | head -1)
+            _dexp=$(printf '%s\n' "$_dst" | sed -n 's/^kb_expires=//p' | head -1)
+            _dtoday=$(date '+%Y-%m-%d' 2>/dev/null)
+            _fix=0
+            [ "$_dpok" = 0 ] && _fix=1
+            [ "$_dkb" = 0 ] && _fix=1
+            case "$_dexp" in ????-??-??)
+                [ "$(printf '%s\n%s\n' "$_dexp" "$_dtoday" | LC_ALL=C sort | head -n1)" = "$_dexp" ] && _fix=1 ;;
+            esac
+            if [ "$_fix" = 1 ]; then
+                log -t "DoctorStrong-hourly" "doctor: level=${_dlv:-?} with fixable breakage — repairing"
+                sh "$MODDIR/doctor.sh" fix 2>&1 | log -t "DoctorStrong-hourly"
+            fi
+            unset _dst _dlv _dpok _dkb _dexp _dtoday _fix _cmode
+        fi
         # Status — independent of toggles; cheap GET, idempotent module.prop write
         if [ -x "$MODDIR/status_fetch.sh" ]; then
-            sh "$MODDIR/status_fetch.sh" 2>&1 | log -t "AlwaysStrong-hourly"
+            sh "$MODDIR/status_fetch.sh" 2>&1 | log -t "DoctorStrong-hourly"
         fi
         # TEESimulator (JingMatrix) only: keep its config.json target list in sync
         # with target.txt so a newly installed app is attested without a reboot.

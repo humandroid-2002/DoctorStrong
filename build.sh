@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AlwaysStrong build script.
+# DoctorStrong build script.
 # Downloads the upstream TEESimulator-RS + Play Integrity release ZIPs, overlays
 # our scripts, and repackages each release line into an installable Magisk ZIP.
 #
@@ -43,20 +43,20 @@
 #                                           # mark a NON-release build the way the rest of
 #                                           # the TrickyStore family does: module.prop reads
 #                                           # `version=v1.0.4 (411-06f040e-nightly)` and the
-#                                           # zip is AlwaysStrong-v1.0.4-411-06f040e-nightly.zip.
+#                                           # zip is DoctorStrong-v1.0.4-411-06f040e-nightly.zip.
 #                                           # versionCode untouched. CI passes
 #                                           # <commits>-<sha>-nightly.
 #
 # Output (-TSOSS = TrickyStoreOSS, -TEESIM = TEESimulator/JingMatrix; plain = RS):
-#   out/AlwaysStrong-<ver>.zip               PlayIntegrityFork          + TEESimulator-RS
-#   out/AlwaysStrong-<ver>-inject.zip        PlayIntegrityFix inject-s  + TEESimulator-RS
-#   out/AlwaysStrong-<ver>-nopif.zip         PIF-less / Lite            + TEESimulator-RS
-#   out/AlwaysStrong-<ver>-TSOSS.zip         PlayIntegrityFork          + TrickyStoreOSS
-#   out/AlwaysStrong-<ver>-inject-TSOSS.zip  PlayIntegrityFix inject-s  + TrickyStoreOSS
-#   out/AlwaysStrong-<ver>-nopif-TSOSS.zip   PIF-less / Lite            + TrickyStoreOSS
-#   out/AlwaysStrong-<ver>-TEESIM.zip        PlayIntegrityFork          + TEESimulator (JingMatrix)
-#   out/AlwaysStrong-<ver>-inject-TEESIM.zip PlayIntegrityFix inject-s  + TEESimulator (JingMatrix)
-#   out/AlwaysStrong-<ver>-nopif-TEESIM.zip  PIF-less / Lite            + TEESimulator (JingMatrix)
+#   out/DoctorStrong-<ver>.zip               PlayIntegrityFork          + TEESimulator-RS
+#   out/DoctorStrong-<ver>-inject.zip        PlayIntegrityFix inject-s  + TEESimulator-RS
+#   out/DoctorStrong-<ver>-nopif.zip         PIF-less / Lite            + TEESimulator-RS
+#   out/DoctorStrong-<ver>-TSOSS.zip         PlayIntegrityFork          + TrickyStoreOSS
+#   out/DoctorStrong-<ver>-inject-TSOSS.zip  PlayIntegrityFix inject-s  + TrickyStoreOSS
+#   out/DoctorStrong-<ver>-nopif-TSOSS.zip   PIF-less / Lite            + TrickyStoreOSS
+#   out/DoctorStrong-<ver>-TEESIM.zip        PlayIntegrityFork          + TEESimulator (JingMatrix)
+#   out/DoctorStrong-<ver>-inject-TEESIM.zip PlayIntegrityFix inject-s  + TEESimulator (JingMatrix)
+#   out/DoctorStrong-<ver>-nopif-TEESIM.zip  PIF-less / Lite            + TEESimulator (JingMatrix)
 #
 # CI / nightly builds live as GitHub Actions artifacts, not release assets, so
 # fetch them yourself (e.g. `gh run download -R osm0sis/PlayIntegrityFork -D ci`)
@@ -82,7 +82,7 @@ TSOSS_ASSET_DEFAULT="Tricky-Store-OSS-v3.1.0-172-41383f5-Release.zip"
 # TEESimulator (JingMatrix) — the ORIGINAL TEESimulator: a Kotlin control daemon
 # (app_process) plus a native keymint/keystore interceptor injected into
 # keystore2. It uses its own /data/adb/teesim/config.json layout, so attest/
-# teesim.sh bridges the AlwaysStrong keybox + target list into it. Only used with
+# teesim.sh bridges the DoctorStrong keybox + target list into it. Only used with
 # --engine teesim. Pinned here; --teesim / --teesim-file override. 64-bit only.
 TEESIM_TAG_DEFAULT="canary-76"
 TEESIM_ASSET_DEFAULT="TEESimulator-v4.0-76-06f9f2e-Release.zip"
@@ -473,6 +473,7 @@ PIF_FB_CANDIDATES=(bluejay oriole raven)
 CANARY_RAW="https://raw.githubusercontent.com/Vagelis1608/get_the_canary_miner/main/devices"
 CANARY_CDN="https://cdn.jsdelivr.net/gh/Vagelis1608/get_the_canary_miner@main/devices"
 PIF_FB_CACHE="$BUILD/pif-fallback"
+source "$MODULE_SRC/safe_patch.sh"
 
 # Write the module's minimal fallback (the 7 fields apply_pif reads) from a full
 # canary-miner file. $1 = raw source, $2 = destination. Non-zero if a field is missing.
@@ -486,6 +487,7 @@ write_fallback_min() {
     patch=$(sed -n 's/^SECURITY_PATCH=//p'          "$raw" | head -1)
     sdk=$(  sed -n 's/^DEVICE_INITIAL_SDK_INT=//p'   "$raw" | head -1)
     [[ -n "$man" && -n "$mod" && -n "$fp" && -n "$prod" && -n "$dev" && -n "$patch" && -n "$sdk" ]] || return 1
+    patch=$(safe_patch_clamp "$patch")
     cat > "$out" <<EOF
 MANUFACTURER=$man
 MODEL=$mod
@@ -617,11 +619,9 @@ mkdir -p "$STAGE"
 # 1) Our scripts/configs (the glue). These override anything from upstream.
 cp -a "$MODULE_SRC/." "$STAGE/"
 
-# 1a0) Overlay the fallback fingerprints refreshed once above (from canary-miner,
-#      or module/'s committed baseline when the build ran offline).
-for _fb in "$PIF_FB_CACHE"/pif_fallback_*.prop; do
-    [[ -f "$_fb" ]] && cp -f "$_fb" "$STAGE/"
-done
+# 1a0) The shipped fallbacks are the bundled QPR3 Beta 5.1 props in module/.
+#      They are deliberately NOT overwritten from canary-miner: those Canary
+#      identities are the ones Google banned.
 
 # 1a) Overlay this line's own files (engine.sh, description.txt, ...) on top.
 if [[ -d "$VDIR/ship" ]]; then
@@ -1015,19 +1015,35 @@ done
   [[ "$ENGINE_KIND" == "teesim" ]]         && ATTEST_SUFFIX="-TEESIM"
   VERSION=$(grep '^version=' "$STAGE/module.prop" | cut -d= -f2)
   # `v1.0.4 (411-06f040e-nightly)` names the zip
-  # AlwaysStrong-v1.0.4-411-06f040e-nightly.zip, the way upstream names theirs
+  # DoctorStrong-v1.0.4-411-06f040e-nightly.zip, the way upstream names theirs
   # (Tricky-Store-v1.4.1-245-72b2e84-release.zip).
   VERSION=${VERSION/ (/-}; VERSION=${VERSION%)}
-  OUT_ZIP="$OUT/AlwaysStrong-${VERSION}${ZIP_SUFFIX}${ATTEST_SUFFIX}.zip"
+  OUT_ZIP="$OUT/DoctorStrong-${VERSION}${ZIP_SUFFIX}${ATTEST_SUFFIX}.zip"
   rm -f "$OUT_ZIP"
+
+  # Fail the build instead of shipping a zip its installer cannot install:
+  # customize.sh extracts an explicit file list, so a file missing from the
+  # stage (safe_patch.sh / pifs / doctor.sh once slipped through) breaks
+  # installs silently. Assert the critical set is actually staged.
+  for _req in safe_patch.sh doctor.sh beta_pif.sh pif_native_fetch.sh sync_patch.sh \
+              import_pif.sh webroot/index.html webroot/main.js \
+              pif_fallback_1.prop pif_fallback_2.prop; do
+      [[ -f "$STAGE/$_req" ]] || die "staged zip is missing required file: $_req"
+  done
+  _npif=$(find "$STAGE/pifs" -name '*.pif.prop' 2>/dev/null | wc -l)
+  [[ "$_npif" -ge 1 ]] || die "staged zip ships no pifs/*.pif.prop (beta picker would be empty)"
+  unset _req _npif
 
   bold "==> Packaging $OUT_ZIP"
   ( cd "$STAGE" && zip -qr "$OUT_ZIP" . -x "*.DS_Store" )
   BUILT_ZIPS+=("$OUT_ZIP")
 }
 
-# ---------- Refresh fallback fingerprints (once, shared by every line) ----------
-refresh_pif_fallbacks
+# ---------- Fallback fingerprints ----------
+# Disabled on purpose: this used to replace the QPR3 props with banned Canary
+# identities from canary-miner. module/pif_fallback_* and module/pifs/ are the
+# only fingerprint sources now.
+# refresh_pif_fallbacks
 
 # ---------- Run every requested line ----------
 for v in "${VARIANTS[@]}"; do

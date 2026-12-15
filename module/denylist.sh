@@ -59,5 +59,5 @@ printf '%s\n' "$ENTRIES" | while IFS=' ' read -r _pkg _proc; do
 done
 
 command -v log >/dev/null 2>&1 && \
-    log -t "AlwaysStrong" "DenyList entries synced (enforcement left as-is)"
+    log -t "DoctorStrong" "DenyList entries synced (enforcement left as-is)"
 exit 0

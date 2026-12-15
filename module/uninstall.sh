@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# AlwaysStrong uninstall — clean every artifact we created.
+# DoctorStrong uninstall — clean every artifact we created.
 
 MODDIR=${0%/*}
 CONFIG_DIR=/data/adb/tricky_store
@@ -36,7 +36,7 @@ fi
 
 # Restore any ProjectInfinity-X Settings.Secure spoof config that rom_spoof_block
 # cleared (one file per key under alwaysstrong/rom_secure_backup), so removing
-# AlwaysStrong frees the ROM's own PI spoofer again. Must run BEFORE the directory
+# DoctorStrong frees the ROM's own PI spoofer again. Must run BEFORE the directory
 # is removed below. Best-effort: needs the Settings provider (device booted).
 BK_SECURE="$CONFIG_DIR/alwaysstrong/rom_secure_backup"
 if [ -d "$BK_SECURE" ] && command -v settings >/dev/null 2>&1; then
@@ -72,7 +72,7 @@ rm -f /data/adb/teesim/config.json /data/adb/teesim/overrides.json \
 # Global PIF prop we dropped for the TEE PatchLevelManager (sync_patch.sh)
 rm -f /data/adb/pif.prop
 
-# A stale playintegrityfix folder from a very old shim-based AlwaysStrong build
+# A stale playintegrityfix folder from a very old shim-based DoctorStrong build
 # can be cleaned up here — but this exact path is ALSO where a user's OWN
 # standalone PlayIntegrityFork / Fix inject-s lives (the module id is shared, and
 # the "Lite" line depends on that separate module). Never delete the user's real
@@ -92,7 +92,7 @@ if [ -d "$PIF_MOD" ]; then
 fi
 
 # Restore ROM-level spoof engines that rom_spoof_block.sh disabled, so removing
-# AlwaysStrong frees the ROM's own PixelProps / pihooks / entryhooks again.
+# DoctorStrong frees the ROM's own PixelProps / pihooks / entryhooks again.
 # Only clear a prop if it STILL holds the exact "disabled" value we wrote — that
 # way we never clobber a value the ROM set for itself. Takes effect next boot.
 revert_spoof() {

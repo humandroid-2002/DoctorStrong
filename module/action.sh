@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# AlwaysStrong action button.
+# DoctorStrong action button.
 # Shows each step progressively with status feedback.
 
 case "$0" in
@@ -66,7 +66,7 @@ row() { echo "    $1   $2"; }
 # very first thing so the user always knows the script started.
 echo ""
 echo "  $LINE"
-row "🔒" "AlwaysStrong  ${VER}"
+row "🔒" "DoctorStrong  ${VER}"
 echo "  $LINE"
 echo ""
 
@@ -225,7 +225,7 @@ if [ "$ENGINE" = "none" ]; then
 # PlayIntegrityFix inject-s qualify — an id-squatting keystore toolkit is left
 # alone) and prints the kind. Report exactly what it synced, or fall back to the
 # plain PIF-less message.
-# On Lite the standalone PIF owns the fingerprint (AlwaysStrong only mirrors it into
+# On Lite the standalone PIF owns the fingerprint (DoctorStrong only mirrors it into
 # the attested identity), so point the user at that module's own WebUI to change it.
 _synced=$(bounded 180 sh "$MODPATH/lite_pif_sync.sh" 2>/dev/null)
 case "$_synced" in

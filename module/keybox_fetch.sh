@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# AlwaysStrong — keybox auto-fetch.
+# DoctorStrong — keybox auto-fetch.
 #
 # Downloads a base64-encoded keybox from the project's keybox mirror
 # ($BASE_URL/key), hashes the downloaded bytes locally to detect whether

@@ -53,7 +53,7 @@ mkdirp() {
   [ -d "$1" ]
 }
 
-ui_print "${NAME:-AlwaysStrong} $VERSION"
+ui_print "${NAME:-DoctorStrong} $VERSION"
 ui_print "by @evokerr  -  t.me/keyboxstrong"
 ui_print ""
 
@@ -138,15 +138,26 @@ install_file "engine.sh" "$MODPATH"
 for f in module.prop service.sh post-fs-data.sh action.sh \
          uninstall.sh common_func.sh as_store.sh sepolicy.rule \
          keybox_fetch.sh build_target_txt.sh status_fetch.sh description.txt \
-         rom_spoof_block.sh conflict_scan.sh sync_patch.sh patch_resolve.sh beta_pif.sh \
+         rom_spoof_block.sh conflict_scan.sh sync_patch.sh patch_resolve.sh beta_pif.sh doctor.sh \
          denylist.sh \
          pif_native_fetch.sh prop_unify.sh logcat_cleanup.sh collect_logs.sh \
-         import_pif.sh reapply_spoof.sh reset_defaults.sh \
+         import_pif.sh reapply_spoof.sh reset_defaults.sh safe_patch.sh \
          pif_fallback_1.prop pif_fallback_2.prop \
          target.txt daemon \
          $ENGINE_FILES ; do
   install_file "$f" "$MODPATH"
 done
+
+# Bundled QPR3 Beta 5.1 fingerprints for the beta picker (beta_pif.sh list/get
+# read them locally; nothing is fetched). Extract every pifs/*.pif.prop the zip
+# ships — an explicit list here would silently fall behind when devices are
+# added, which is exactly how pifs/ went missing from installs.
+mkdirp "$MODPATH/pifs"
+for _pf in $(unzip -l "$ZIPFILE" 2>/dev/null | awk '{print $NF}' | grep '^pifs/[^/]*\.pif\.prop$'); do
+  unzip -qqo "$ZIPFILE" "$_pf" -d "$MODPATH" || abort "extract failed: $_pf"
+done
+chmod 644 "$MODPATH/pifs/"*.pif.prop 2>/dev/null
+unset _pf
 
 # lite_pif_sync.sh is only used on the Lite line (ENGINE=none), where the user's
 # own standalone PIF provides the fingerprint/spoof flags. The Fork/inject lines

@@ -129,28 +129,72 @@ status_notify() {   # $1 = status string (emoji dots, already validated)
     st_set status_notify_last "$_s"
     # auto (hourly): only when it changed; manual (Action) / notify (toggle): always
     [ "$MODE" = "manual" ] || [ "$MODE" = "notify" ] || [ "$_s" != "$_last" ] || return 0
-    _n=$(printf '%s' "$_s" | sed 's/🟢/G/g' | tr -cd 'G' | wc -c | tr -d ' ')
-    case "$_n" in
-        3) _lv="STRONG" ;;
-        2) _lv="DEVICE" ;;
-        1) _lv="BASIC" ;;
-        *) _lv="CHANGE KEY" ;;
+    _lname=""
+    case "${_lvl:-}" in
+        3) _lname="STRONG" ;;
+        2) _lname="DEVICE" ;;
+        1) _lname="BASIC" ;;
+        0) _lname="FAIL" ;;
     esac
+    if [ -n "$_lname" ]; then
+        _lv="$_lname"
+    else
+        _n=$(printf '%s' "$_s" | sed 's/🟢/G/g' | tr -cd 'G' | wc -c | tr -d ' ')
+        case "$_n" in
+            3) _lv="STRONG" ;;
+            2) _lv="DEVICE" ;;
+            1) _lv="BASIC" ;;
+            *) _lv="CHANGE KEY" ;;
+        esac
+    fi
     _title="$_s  $_lv"
-    _text="AlwaysStrong · $(date '+%H:%M')"
+    _text="DoctorStrong · $(date '+%H:%M')"
     # fixed tag "as_status" => each post replaces the previous one
     su 2000 -c "cmd notification post -S bigtext -t $(_nq "$_title") as_status $(_nq "$_text")" \
         >/dev/null 2>&1
 }
 
-new=$(get_status)
-[ -z "$new" ] && exit 3
-# A captive portal / hotel Wi-Fi answers every URL with an HTML login page. That
-# is not a status — never stamp it into module.prop.
-case "$new" in *'<'*|*'>'*|*'{'*) exit 3 ;; esac
+# Local verdict wins for the stamped dots: the manager list (module.prop
+# description) and the WebUI top discs must reflect THIS device (doctor
+# overall), not the mirror's health — a broken local install previously
+# kept showing server greens while integrity was down. The server string
+# is only the fallback when doctor.sh is unavailable.
+_local=""; _lvl=""
+if [ -f "$MODPATH/doctor.sh" ]; then
+    _lv=$(sh "$MODPATH/doctor.sh" status 2>/dev/null | sed -n 's/^level=//p' | head -1)
+    case "$_lv" in
+        3) _local="🟢🟢🟢"; _lvl=3 ;;
+        2) _local="🟢🟢🔴"; _lvl=2 ;;
+        1) _local="🟢🔴🔴"; _lvl=1 ;;
+        0) _local="🔴🔴🔴"; _lvl=0 ;;
+    esac
+    if [ -z "$_local" ]; then
+        _ov=$(sh "$MODPATH/doctor.sh" status 2>/dev/null | sed -n 's/^overall=//p' | head -1)
+        case "$_ov" in
+            ok)   _local="🟢🟢🟢"; _lvl=3 ;;
+            warn) _local="🟢🟢🔴"; _lvl=2 ;;
+            fail) _local="🔴🔴🔴"; _lvl=0 ;;
+        esac
+        unset _ov
+    fi
+    unset _lv
+fi
+
+if [ -n "$_local" ]; then
+    new="$_local"
+    unset _local
+else
+    unset _local
+    new=$(get_status)
+    [ -z "$new" ] && exit 3
+    # A captive portal / hotel Wi-Fi answers every URL with an HTML login page. That
+    # is not a status — never stamp it into module.prop.
+    case "$new" in *'<'*|*'>'*|*'{'*) exit 3 ;; esac
+fi
 
 # only a short emoji status is a real answer; skip notifying on anything else
 case "$new" in *🟢*|*🔴*|*🟡*|*🟠*) status_notify "$new" ;; esac
+unset _lvl
 
 base=$(head -1 "$BASE_FILE" | tr -d '\r\n')
 [ -z "$base" ] && exit 4

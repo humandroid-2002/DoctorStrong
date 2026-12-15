@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-compile the AlwaysStrong native HTTPS fetcher for all 4 Android ABIs
+# Cross-compile the DoctorStrong native HTTPS fetcher for all 4 Android ABIs
 # and copy the binaries into native/asfetch/prebuilt/<abi>/asfetch so build.sh
 # can pick them up without a Rust toolchain on the build host.
 #

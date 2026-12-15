@@ -10,10 +10,10 @@ name: Nightly
 # Every variant is its own artifact with a STABLE (version-less) name, so the
 # latest build of any line has a permanent direct link via nightly.link:
 #   https://nightly.link/evoker0/AlwaysStrong/workflows/nightly/main            (all nine)
-#   https://nightly.link/evoker0/AlwaysStrong/workflows/nightly/main/AlwaysStrong-TSOSS.zip
+#   https://nightly.link/evoker0/AlwaysStrong/workflows/nightly/main/DoctorStrong-TSOSS.zip
 # The artifact IS the flashable module zip (contents are uploaded unpacked).
 # or from the run's "Artifacts" section (Actions tab), or:
-#   gh run download -R evoker0/AlwaysStrong --name AlwaysStrong-TSOSS
+#   gh run download -R evoker0/AlwaysStrong --name DoctorStrong-TSOSS
 #
 # Its module.prop reads `version=v1.0.4 (411-06f040e-nightly)` - the release
 # version plus the <commits>-<sha>-<buildtype> tag the rest of the TrickyStore
@@ -112,11 +112,11 @@ jobs:
       - name: Unpack each variant into its own artifact folder
         run: |
           set -euo pipefail
-          for z in out/AlwaysStrong-*.zip; do
-            base=$(basename "$z" .zip)                  # AlwaysStrong-<ver>-inject-TSOSS
+          for z in out/DoctorStrong-*.zip; do
+            base=$(basename "$z" .zip)                  # DoctorStrong-<ver>-inject-TSOSS
             # The version in the name is `<ver>-<commits>-<sha>-nightly`, so strip
             # the whole known version instead of up to the first dash.
-            rest=${base#"AlwaysStrong-${AS_ZIPVER}"}    # -inject-TSOSS
+            rest=${base#"DoctorStrong-${AS_ZIPVER}"}    # -inject-TSOSS
             [[ "$rest" == "$base" ]] && { echo "unexpected zip name: $base" >&2; exit 1; }
             variant=${rest#-}                           # inject-TSOSS
             [[ -z "$variant" ]] && variant=default      # no suffix = the default zip
@@ -125,82 +125,82 @@ jobs:
           done
           ls -la artifacts/*/
 
-      - name: Upload AlwaysStrong (default)
+      - name: Upload DoctorStrong (default)
         uses: actions/upload-artifact@v4
         with:
-          name: AlwaysStrong
+          name: DoctorStrong
           path: artifacts/default
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 90
 
-      - name: Upload AlwaysStrong-inject
+      - name: Upload DoctorStrong-inject
         uses: actions/upload-artifact@v4
         with:
-          name: AlwaysStrong-inject
+          name: DoctorStrong-inject
           path: artifacts/inject
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 90
 
-      - name: Upload AlwaysStrong-nopif
+      - name: Upload DoctorStrong-nopif
         uses: actions/upload-artifact@v4
         with:
-          name: AlwaysStrong-nopif
+          name: DoctorStrong-nopif
           path: artifacts/nopif
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 90
 
-      - name: Upload AlwaysStrong-TSOSS
+      - name: Upload DoctorStrong-TSOSS
         uses: actions/upload-artifact@v4
         with:
-          name: AlwaysStrong-TSOSS
+          name: DoctorStrong-TSOSS
           path: artifacts/TSOSS
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 90
 
-      - name: Upload AlwaysStrong-inject-TSOSS
+      - name: Upload DoctorStrong-inject-TSOSS
         uses: actions/upload-artifact@v4
         with:
-          name: AlwaysStrong-inject-TSOSS
+          name: DoctorStrong-inject-TSOSS
           path: artifacts/inject-TSOSS
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 90
 
-      - name: Upload AlwaysStrong-nopif-TSOSS
+      - name: Upload DoctorStrong-nopif-TSOSS
         uses: actions/upload-artifact@v4
         with:
-          name: AlwaysStrong-nopif-TSOSS
+          name: DoctorStrong-nopif-TSOSS
           path: artifacts/nopif-TSOSS
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 90
 
-      - name: Upload AlwaysStrong-TEESIM
+      - name: Upload DoctorStrong-TEESIM
         uses: actions/upload-artifact@v4
         with:
-          name: AlwaysStrong-TEESIM
+          name: DoctorStrong-TEESIM
           path: artifacts/TEESIM
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 90
 
-      - name: Upload AlwaysStrong-inject-TEESIM
+      - name: Upload DoctorStrong-inject-TEESIM
         uses: actions/upload-artifact@v4
         with:
-          name: AlwaysStrong-inject-TEESIM
+          name: DoctorStrong-inject-TEESIM
           path: artifacts/inject-TEESIM
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 90
 
-      - name: Upload AlwaysStrong-nopif-TEESIM
+      - name: Upload DoctorStrong-nopif-TEESIM
         uses: actions/upload-artifact@v4
         with:
-          name: AlwaysStrong-nopif-TEESIM
+          name: DoctorStrong-nopif-TEESIM
           path: artifacts/nopif-TEESIM
           include-hidden-files: true
           if-no-files-found: error

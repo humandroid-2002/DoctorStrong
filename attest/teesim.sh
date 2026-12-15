@@ -5,7 +5,7 @@
 # plus a native KeyMint/keystore interceptor injected into keystore2. Unlike
 # TEESimulator-RS and TrickyStoreOSS it does NOT read /data/adb/tricky_store/ —
 # it has its own /data/adb/teesim/config.json. This adapter bridges the two: it
-# seeds that config, points TEESimulator's keybox at the AlwaysStrong-managed one
+# seeds that config, points TEESimulator's keybox at the DoctorStrong-managed one
 # (so the auto keybox fetch feeds it), and regenerates the config's target-app
 # list from /data/adb/tricky_store/target.txt.
 #
@@ -27,7 +27,7 @@ TEESIM_DATA=/data/adb/teesim
 # a late start misses the injection window. service.sh honours attest_early.
 attest_early() { return 0; }
 
-# Regenerate /data/adb/teesim/config.json from the AlwaysStrong target list.
+# Regenerate /data/adb/teesim/config.json from the DoctorStrong target list.
 # The JSON shape mirrors the upstream config.default.json exactly (a known-valid
 # schema) with only the "apps" array swapped for the current target.txt, so the
 # per-app targeting picked in the WebUI reaches TEESimulator too. Called at boot
@@ -82,9 +82,11 @@ teesim_gen_config() {
     # deliberately; with nothing set all three stay identical.
     _psys="$_sys"; _pven="$_sys"; _pboot="$_sys"
     if command -v pr_partition >/dev/null 2>&1 && command -v as_get >/dev/null 2>&1; then
-        _psys=$(pr_partition "$(as_get patch_system)" "$_sys")
-        _pven=$(pr_partition "$(as_get patch_vendor)" "$_sys")
-        _pboot=$(pr_partition "$(as_get patch_boot)" "$_sys")
+        _allp=$(pr_partition "$(as_get patch_all)" "$_sys")
+        _psys=$(pr_partition "$(as_get patch_system)" "$_allp")
+        _pven=$(pr_partition "$(as_get patch_vendor)" "$_allp")
+        _pboot=$(pr_partition "$(as_get patch_boot)" "$_allp")
+        unset _allp
     fi
 
     # --- target apps from target.txt --------------------------------------
@@ -138,7 +140,7 @@ teesim_gen_config() {
     # already-zero harvest. Its own fix for this is the override layer at
     # overrides.json, which is merged on top of the harvest and always wins; that is
     # the file the stock WebUI writes when a user edits an all-zero boot key/hash.
-    # AlwaysStrong ships its own WebUI, so we populate it here.
+    # DoctorStrong ships its own WebUI, so we populate it here.
     _ov="$TEESIM_DATA/overrides.json"
     _hex64() {   # 64 lowercase hex chars, not all zero
         case "$1" in ''|*[!0-9a-f]*) return 1 ;; esac
@@ -260,7 +262,7 @@ attest_install() {
         return 0
     fi
 
-    # Seed the config dir. Point TEESimulator's keybox at the AlwaysStrong-managed
+    # Seed the config dir. Point TEESimulator's keybox at the DoctorStrong-managed
     # one so the automatic keybox fetch feeds this engine; write the initial config
     # from the current target list.
     mkdir -p "$TEESIM_DATA"

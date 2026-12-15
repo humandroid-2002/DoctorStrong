@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Check (and optionally apply) the latest upstream releases for every part of
-# AlwaysStrong: the shared TEESimulator-RS pin in build.sh, plus each release
+# DoctorStrong: the shared TEESimulator-RS pin in build.sh, plus each release
 # line's own Play Integrity pin in module-variants/<line>/build.conf.
 #
 # Usage:
@@ -110,7 +110,7 @@ patch_kv() {
 CHANGED=0
 FAILED=0
 # Release-worthiness split. Only TEESimulator-RS and a release line's own PIF
-# (PlayIntegrityFork / PlayIntegrityFix-inject) are worth cutting a new AlwaysStrong
+# (PlayIntegrityFork / PlayIntegrityFix-inject) are worth cutting a new DoctorStrong
 # release for. TrickyStoreOSS and TEESimulator (JingMatrix) still get their pins
 # bumped, but a run where ONLY those moved commits the new pins WITHOUT a version
 # bump or release — they ride along in the next release a trigger engine cuts.

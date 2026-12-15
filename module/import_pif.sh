@@ -17,6 +17,7 @@ esac
 [ -z "$MODPATH" ] && MODPATH="$PWD"
 CONFIG_DIR=/data/adb/tricky_store
 [ -f "$MODPATH/as_store.sh" ] && . "$MODPATH/as_store.sh"
+[ -f "$MODPATH/safe_patch.sh" ] && . "$MODPATH/safe_patch.sh"
 export MODPATH CONFIG_DIR
 
 SRC="$1"
@@ -55,6 +56,9 @@ if ! grep -q '^FINGERPRINT=google/' "$TMP" 2>/dev/null && \
     rm -f "$TMP"
     exit 1
 fi
+
+# Hold an imported print's patch back to the rolling safe month before install.
+safe_patch_rewrite "$TMP"
 
 if engine_install_pif "$TMP"; then
     # An imported fingerprint is a custom pif, the fingerprint counterpart of a

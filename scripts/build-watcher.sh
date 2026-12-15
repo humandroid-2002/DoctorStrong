@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-compile the AlwaysStrong package watcher for all 4 Android ABIs
+# Cross-compile the DoctorStrong package watcher for all 4 Android ABIs
 # and copy the binaries into native/watcher/prebuilt/<abi>/aswatcher so
 # build.sh can pick them up without a Rust toolchain on the build host.
 #

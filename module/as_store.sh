@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# AlwaysStrong's own storage — one directory instead of two dozen loose files.
+# DoctorStrong's own storage — one directory instead of two dozen loose files.
 #
 # Everything the module keeps between boots used to be its own file in
 # /data/adb/tricky_store: a marker file per toggle (no_auto_fp, no_auto_keybox,
@@ -102,19 +102,23 @@ as_killpi() {
 # Every setting there is, in the order the config file lists them.
 AS_KEYS="auto_fp auto_keybox status_indicator status_notify rom_spoof_block spoof_patch_props
          force_patch_props logcat_cleanup prop_unify denylist_gms auto_target hide_rom_markers
-         custom_keybox custom_pif patch_system patch_vendor patch_boot interval_sec"
+         custom_keybox custom_pif patch_system patch_vendor patch_boot patch_all patch_pin safe_patch boot_hash
+         interval_sec check_mode"
 
 # What a setting means when nothing has been written. Everything the module does
 # on its own is on; the opt-ins are off. spoof_patch_props is opt-in: by default
 # the device keeps its real Settings / getprop patch date (Play Integrity reads
 # the patch through the PIF hook + the TEE attestation, both of which still
 # follow the fingerprint), and only a user who wants Build.VERSION.SECURITY_PATCH
-# rewritten to the attested date turns it on.
+# rewritten to the attested date turns it on. safe_patch is on by default:
+# the month currently published by Google is the one its prints get banned for.
 as_default() {
     case "$1" in
-        auto_fp|auto_keybox|status_indicator|rom_spoof_block|logcat_cleanup|prop_unify|denylist_gms|auto_target) echo 1 ;;
+        auto_fp|auto_keybox|status_indicator|rom_spoof_block|logcat_cleanup|prop_unify|denylist_gms|auto_target|safe_patch) echo 1 ;;
         custom_keybox|custom_pif|spoof_patch_props|force_patch_props|hide_rom_markers|status_notify) echo 0 ;;
         interval_sec) echo 3600 ;;
+        check_mode) echo both ;;
+        patch_pin) echo "" ;;
         *) echo "" ;;
     esac
 }

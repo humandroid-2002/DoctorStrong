@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="banner.png" alt="AlwaysStrong" width="700">
+<img src="banner.png" alt="DoctorStrong" width="700">
 
 <br>
 <br>
@@ -16,7 +16,7 @@
 
 </div>
 
-# AlwaysStrong
+# DoctorStrong
 
 One-flash `STRONG` Play Integrity for Magisk / KernelSU / APatch. It bundles [TEESimulator-RS](https://github.com/Enginex0/TEESimulator-RS) and [PlayIntegrityFork](https://github.com/osm0sis/PlayIntegrityFork) into a single module so you don't have to stack and wire them up yourself.
 
@@ -36,7 +36,7 @@ Android 10+ (SDK 29) is required.
 
 ## Support
 
-If AlwaysStrong is useful to you, you can tip at [coindrop.to/evokerrr](https://coindrop.to/evokerrr).
+If DoctorStrong is useful to you, you can tip at [coindrop.to/evokerrr](https://coindrop.to/evokerrr).
 
 <a href="https://www.buymeacoffee.com/evokerr" target="_blank">
   <img src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=%E2%98%95&slug=evokerr&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff" alt="Buy Me A Coffee" />
@@ -54,15 +54,15 @@ The first Action tap fetches a working keybox and a fresh Pixel fingerprint and 
 
 ### Which build to download
 
-**If you're not sure, download `AlwaysStrong-<version>.zip` — the plain one with no suffix.** It's the default and passes `STRONG` on most devices.
+**If you're not sure, download `DoctorStrong-<version>.zip` — the plain one with no suffix.** It's the default and passes `STRONG` on most devices.
 
 Every release ships three zips. They differ only in how the Pixel fingerprint is spoofed; all three use the same TEESimulator-RS keystore and the same automated keybox.
 
 | Download | Play Integrity engine | Choose it when |
 |---|---|---|
-| `AlwaysStrong-<ver>.zip` | PlayIntegrityFork | **Default — start here.** |
-| `AlwaysStrong-<ver>-inject.zip` | PlayIntegrityFix (inject-s) | The default doesn't reach `STRONG` on your device. |
-| `AlwaysStrong-<ver>-nopif.zip` | **none (Lite)** | The bundled PIF conflicts with Google Play Services (Play Store crashes, "couldn't load" account screen, missing-dependency errors). You keep hardware attestation + the automated keybox, but there is **no fingerprint spoof** — bring your own PlayIntegrityFork / Fix if you need one; the module detects it and keeps it in sync. |
+| `DoctorStrong-<ver>.zip` | PlayIntegrityFork | **Default — start here.** |
+| `DoctorStrong-<ver>-inject.zip` | PlayIntegrityFix (inject-s) | The default doesn't reach `STRONG` on your device. |
+| `DoctorStrong-<ver>-nopif.zip` | **none (Lite)** | The bundled PIF conflicts with Google Play Services (Play Store crashes, "couldn't load" account screen, missing-dependency errors). You keep hardware attestation + the automated keybox, but there is **no fingerprint spoof** — bring your own PlayIntegrityFork / Fix if you need one; the module detects it and keeps it in sync. |
 
 - **Install only one at a time.** Switching builds means flashing the other zip over the top.
 - **Auto-update:** all three update themselves in place through your root manager.
@@ -101,7 +101,7 @@ Details, caveats (in particular Lite + `-TEESIM`) and how to build them: **[docs
 <details>
 <summary><b>About the module: how the two halves are glued together</b></summary>
 
-AlwaysStrong is two parts merged into one module:
+DoctorStrong is two parts merged into one module:
 
 - **TEESimulator-RS** intercepts Binder IPC inside the `keystore2` process and builds full attestation certificate chains from your keybox, so apps that verify hardware key attestation see a legitimate TEE. It is not a fork of TrickyStore; it reuses the same `/data/adb/tricky_store` config layout for drop-in compatibility, but the internals (native Rust certgen, `lsplt` interception, key persistence) are different.
 - **PlayIntegrityFork** injects a `classes.dex` to modify `android.os.Build` fields and hooks native code to spoof system properties, only to Google Play Services' DroidGuard (Play Integrity).
@@ -144,10 +144,10 @@ on the Actions tab, or locally with `scripts/build-asfetch.sh` and `scripts/buil
 ## Credits
 
 <div align="center">
-<img src="screenshots/built-on.png" alt="AlwaysStrong stands on the shoulders of TEESimulator-RS and PlayIntegrityFork" width="600">
+<img src="screenshots/built-on.png" alt="DoctorStrong stands on the shoulders of TEESimulator-RS and PlayIntegrityFork" width="600">
 </div>
 
-AlwaysStrong is combine of TEE-Simulator-RS + Play Integrity Fork
+DoctorStrong is combine of TEE-Simulator-RS + Play Integrity Fork
 
 - [JingMatrix](https://github.com/JingMatrix/TEESimulator) — original TEESimulator and keystore2 interception
 - [Enginex0](https://github.com/Enginex0/TEESimulator-RS) — TEESimulator-RS (Rust port, native certgen, AOSP-spec attestation)
@@ -164,4 +164,4 @@ Packaging by [@evokerr](https://t.me/evokerr).
 
 ## License
 
-GPL-3.0. AlwaysStrong bundles TEESimulator-RS (GPL-3.0), which makes the combined distribution GPL-3.0. See [LICENSE](LICENSE) and the upstream repos for full terms. Provided as-is, with no warranty; `STRONG` depends on a non-revoked hardware keybox, which the module cannot mint for you.
+GPL-3.0. DoctorStrong bundles TEESimulator-RS (GPL-3.0), which makes the combined distribution GPL-3.0. See [LICENSE](LICENSE) and the upstream repos for full terms. Provided as-is, with no warranty; `STRONG` depends on a non-revoked hardware keybox, which the module cannot mint for you.
