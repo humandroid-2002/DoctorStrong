@@ -48,9 +48,31 @@ _leaf_pem() {
     awk '/BEGIN CERTIFICATE/{n++; if(n==2) exit} n==1 && !/BEGIN|END/' "$1" 2>/dev/null
 }
 
+# UTC calendar -> epoch seconds (days-from-civil; no date -d dependency,
+# whose parsing varies across toybox/busybox builds).
+_epoch() {
+    _y=$1; _m=$2; _d=$3; _hh=$4; _mi=$5; _ss=$6
+    _m=${_m#0}; _d=${_d#0}; _hh=${_hh#0}; _mi=${_mi#0}; _ss=${_ss#0}
+    case "$_m" in ''|*[!0-9]*) _m=0 ;; esac
+    case "$_d" in ''|*[!0-9]*) _d=0 ;; esac
+    case "$_hh" in ''|*[!0-9]*) _hh=0 ;; esac
+    case "$_mi" in ''|*[!0-9]*) _mi=0 ;; esac
+    case "$_ss" in ''|*[!0-9]*) _ss=0 ;; esac
+    case "$_y" in ''|*[!0-9]*) echo ""; unset _y _m _d _hh _mi _ss; return; esac
+    if [ "$_m" -le 2 ]; then _y=$((_y - 1)); _m=$((_m + 12)); fi
+    _era=$((_y / 400))
+    _yoe=$((_y - _era * 400))
+    _mp=$((_m - 3))
+    _doy=$(((153 * _mp + 2) / 5 + _d - 1))
+    _doe=$((_yoe * 365 + _yoe / 4 - _yoe / 100 + _doy))
+    _days=$((_era * 146097 + _doe - 719468))
+    echo $((_days * 86400 + _hh * 3600 + _mi * 60 + _ss))
+    unset _y _m _d _hh _mi _ss _era _yoe _mp _doy _doe _days
+}
+
 _kb_state() {
     KB_FILE="$CONFIG_DIR/keybox.xml"
-    KB_PRESENT=0; KB_SIZE=0; KB_AGE=""; KB_APPROVED=unknown; KB_EXPIRES=unknown
+    KB_PRESENT=0; KB_SIZE=0; KB_AGE=""; KB_APPROVED=unknown; KB_EXPIRES=unknown; KB_EXPIRES_EPOCH=""; KB_EXPIRES_AT=""; KB_SERIAL=""; KB_REVOKED=0
     [ -s "$KB_FILE" ] || return 0
     KB_PRESENT=1
     KB_SIZE=$(wc -c < "$KB_FILE" 2>/dev/null | tr -d ' ')
@@ -70,6 +92,94 @@ _kb_state() {
             # on-device with such a key), so report it as unknown, never bad.
             if grep -a -q 'NOT_APPROVED' "$_der" 2>/dev/null; then KB_APPROVED=unknown; else KB_APPROVED=1; fi
         fi
+        # Serials of every cert in the chain for the Google attestation
+        # revocation list. DER has each serial right after the fixed v3
+        # version wrapper (a0 03 02 01 02, then INTEGER tag+len): walk
+        # every occurrence in the concatenated cert stream. Any revoked
+        # link (leaf or intermediate) poisons the chain server-side.
+        # status_fetch caches the official list at
+        # alwaysstrong/attestation_status.json; offline otherwise.
+        _allder="$_tmpd/all.der"; : > "$_allder"
+        awk -v d="$_tmpd" '/BEGIN CERTIFICATE/{n++; f=1; next} /END CERTIFICATE/{f=0; next} f{print > (d "/cert" n ".b64")}' "$KB_FILE" 2>/dev/null
+        for _cf in "$_tmpd"/cert*.b64; do
+            [ -s "$_cf" ] || continue
+            tr -d ' \t\r\n' < "$_cf" | base64 -d >> "$_allder" 2>/dev/null
+        done
+        unset _cf
+        if [ -s "$_allder" ]; then
+            _hex=$(od -An -tx1 "$_allder" 2>/dev/null | tr -d ' \n')
+            KB_SERIALS=""
+            while case "$_hex" in *a00302010202*) true ;; *) false ;; esac; do
+                _hex=${_hex#*a00302010202}
+                _lenhex=$(printf '%s' "$_hex" | cut -c1-2)
+                case "$_lenhex" in ''|*[!0-9a-fA-F]*) break ;; esac
+                _len=$((0x$_lenhex))
+                if [ "$_len" -le 0 ] || [ "$_len" -gt 32 ]; then break; fi
+                _ser=$(printf '%s' "$_hex" | cut -c3-$((2 + _len * 2)))
+                while [ "${#_ser}" -gt 2 ]; do case "$_ser" in 00*) _ser=${_ser#00} ;; *) break ;; esac; done
+                [ -z "$KB_SERIAL" ] && KB_SERIAL="$_ser"
+                KB_SERIALS="$KB_SERIALS $_ser"
+                _hex=$(printf '%s' "$_hex" | cut -c$((3 + _len * 2))-)
+            done
+            unset _ser _lenhex _len
+            _crl="$CONFIG_DIR/alwaysstrong/attestation_status.json"
+            if [ -n "$KB_SERIALS" ] && [ -s "$_crl" ]; then
+                for _s in $KB_SERIALS; do
+                    _sp=$(printf '%032s' "$_s" | tr ' ' '0')
+                    _st=$(tr -d '\n' < "$_crl" | grep -aoE "\"($_s|$_sp)\": *\{[^}]*}" | head -1 | grep -oE '"status": *"[^"]*"' | sed 's/.*: *"//;s/"$//')
+                    case "$_st" in REVOKED|SUSPENDED) KB_REVOKED=1; break ;; esac
+                done
+                unset _st _s _sp
+            fi
+            # Soft-ban heuristic: a leaf serial of <= 2 bytes (e.g. TAKR
+            # re-wrapped chains with serial=1) is rejected by Google at
+            # verdict time (all-UNEVALUATED token) despite clean CRL/index
+            # status — verified on-device. Legit RKP leaves are 16 bytes.
+            case "$KB_SERIAL" in
+                ?|??|???|????) KB_REVOKED=1 ;;
+            esac
+            unset _crl
+        fi
+        unset _allder _hex KB_SERIALS
+        # Mirror-index check by file hash: catches keys the mirror has
+        # banned/soft-banned (status=revoked, crl_revoked, or red dots in
+        # its grading) even when no chain serial is on Google's list.
+        # status_fetch caches the index at alwaysstrong/keys_index.json.
+        _idx="$CONFIG_DIR/alwaysstrong/keys_index.json"
+        if [ -s "$_idx" ]; then
+            _sha256=""
+            if command -v sha256sum >/dev/null 2>&1; then
+                _sha256=$(sha256sum < "$KB_FILE" 2>/dev/null | cut -d' ' -f1)
+            else
+                for _bb in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox; do
+                    if [ -x "$_bb" ]; then _sha256=$("$_bb" sha256sum < "$KB_FILE" 2>/dev/null | cut -d' ' -f1); [ -n "$_sha256" ] && break; fi
+                done
+                unset _bb
+            fi
+            if [ -n "$_sha256" ]; then
+                _seg=$(tr -d '\n' < "$_idx" | sed 's/"sha256_xml"/\n"sha256_xml"/g' | grep -F "\"sha256_xml\": \"$_sha256\"")
+                if [ -z "$_seg" ] && [ -n "$KB_SERIAL" ]; then
+                    # Re-wrapped files (TAKR normalization) change the SHA
+                    # but keep the chain: fall back to matching the leaf
+                    # serial (stored unpadded in the index, e.g. "1").
+                    _leaf="$KB_SERIAL"
+                    while [ "${#_leaf}" -gt 1 ]; do case "$_leaf" in 0*) _leaf=${_leaf#0} ;; *) break ;; esac; done
+                    _seg=$(tr -d '\n' < "$_idx" | sed 's/"sha256_xml"/\n"sha256_xml"/g' | grep -F "\"$_leaf\"" | head -1)
+                    unset _leaf
+                fi
+                if [ -n "$_seg" ]; then
+                    _st2=$(printf '%s' "$_seg" | grep -oE '"status": *"[^"]*"' | head -1 | sed 's/.*: *"//;s/"$//')
+                    _dots=$(printf '%s' "$_seg" | grep -oE '"dots": *"[^"]*"' | head -1 | sed 's/.*: *"//;s/"$//')
+                    case "$_st2" in revoked) KB_REVOKED=1 ;; esac
+                    printf '%s' "$_seg" | grep -qE '"crl_revoked": ?true' && KB_REVOKED=1
+                    case "$_dots" in *🔴*) [ "$_st2" != expired ] && KB_REVOKED=1 ;; esac
+                    unset _st2 _dots
+                fi
+                unset _seg
+            fi
+            unset _sha256
+        fi
+        unset _idx
         if command -v openssl >/dev/null 2>&1; then
             { echo "-----BEGIN CERTIFICATE-----"; cat "$_leaf"; echo "-----END CERTIFICATE-----"; } > "$_tmpd/full.pem" 2>/dev/null
             _end=$(openssl x509 -noout -enddate -in "$_tmpd/full.pem" 2>/dev/null | cut -d= -f2-)
@@ -82,6 +192,23 @@ _kb_state() {
                     printf "%s-%s-%02d", $4, m[$1], $2 }') ;;
             esac
             [ -n "$KB_EXPIRES" ] || KB_EXPIRES=unknown
+            if [ "$KB_EXPIRES" != unknown ]; then
+                _mo=$(printf '%s' "$_end" | awk '{print $1}')
+                case "$_mo" in
+                    Jan) _mon=01 ;; Feb) _mon=02 ;; Mar) _mon=03 ;; Apr) _mon=04 ;;
+                    May) _mon=05 ;; Jun) _mon=06 ;; Jul) _mon=07 ;; Aug) _mon=08 ;;
+                    Sep) _mon=09 ;; Oct) _mon=10 ;; Nov) _mon=11 ;; Dec) _mon=12 ;;
+                    *) _mon="" ;;
+                esac
+                _dy=$(printf '%s' "$_end" | awk '{print $2}')
+                _tm=$(printf '%s' "$_end" | awk '{print $3}')
+                _yr=$(printf '%s' "$_end" | awk '{print $4}')
+                if [ -n "$_mon" ]; then
+                    KB_EXPIRES_EPOCH=$(_epoch "$_yr" "$_mon" "$_dy" "$(printf '%s' "$_tm" | cut -d: -f1)" "$(printf '%s' "$_tm" | cut -d: -f2)" "$(printf '%s' "$_tm" | cut -d: -f3)")
+                    KB_EXPIRES_AT="${_yr}-${_mon}-${_dy} $(printf '%s' "$_tm" | cut -d: -f1-2)"
+                fi
+                unset _mo _mon _dy _tm _yr
+            fi
         fi
         if [ "$KB_EXPIRES" = unknown ] && [ -s "$_der" ]; then
             # No openssl: DER validity times are plain ASCII (UTCTime
@@ -89,14 +216,17 @@ _kb_state() {
             # the first match, notAfter the second. Heuristic fallback only.
             _times=$(grep -a -oE '[0-9]{12}Z|[0-9]{14}Z' "$_der" 2>/dev/null | head -n 2 | tail -n 1)
             case ${#_times} in
-                13) _yy=$(printf '%s' "$_times" | cut -c1-2); _mm=$(printf '%s' "$_times" | cut -c3-4); _dd=$(printf '%s' "$_times" | cut -c5-6) ;;
-                15) _yy=$(printf '%s' "$_times" | cut -c1-4); _mm=$(printf '%s' "$_times" | cut -c5-6); _dd=$(printf '%s' "$_times" | cut -c7-8) ;;
+                13) _yy=$(printf '%s' "$_times" | cut -c1-2); _mm=$(printf '%s' "$_times" | cut -c3-4); _dd=$(printf '%s' "$_times" | cut -c5-6); _hh=$(printf '%s' "$_times" | cut -c7-8); _mi=$(printf '%s' "$_times" | cut -c9-10); _ss=$(printf '%s' "$_times" | cut -c11-12) ;;
+                15) _yy=$(printf '%s' "$_times" | cut -c1-4); _mm=$(printf '%s' "$_times" | cut -c5-6); _dd=$(printf '%s' "$_times" | cut -c7-8); _hh=$(printf '%s' "$_times" | cut -c9-10); _mi=$(printf '%s' "$_times" | cut -c11-12); _ss=$(printf '%s' "$_times" | cut -c13-14) ;;
                 *) _yy="" ;;
             esac
             case "$_mm" in 0[1-9]|1[0-2])
-                case ${#_yy} in 4) KB_EXPIRES="${_yy}-${_mm}-${_dd}" ;; 2) KB_EXPIRES="20${_yy}-${_mm}-${_dd}" ;; esac ;;
+                case ${#_yy} in
+                    4) KB_EXPIRES="${_yy}-${_mm}-${_dd}"; KB_EXPIRES_EPOCH=$(_epoch "$_yy" "$_mm" "$_dd" "$_hh" "$_mi" "$_ss"); KB_EXPIRES_AT="${_yy}-${_mm}-${_dd} ${_hh}:${_mi}" ;;
+                    2) KB_EXPIRES="20${_yy}-${_mm}-${_dd}"; KB_EXPIRES_EPOCH=$(_epoch "20${_yy}" "$_mm" "$_dd" "$_hh" "$_mi" "$_ss"); KB_EXPIRES_AT="20${_yy}-${_mm}-${_dd} ${_hh}:${_mi}" ;;
+                esac ;;
             esac
-            unset _times _yy _mm _dd
+            unset _times _yy _mm _dd _hh _mi _ss
         fi
     fi
     rm -rf "$_tmpd" 2>/dev/null
@@ -158,13 +288,21 @@ status() {
     _safe=$(safe_patch_date)
     _patch_ok=0
     case "$_patch" in ????-??-??)
-        if as_on safe_patch 2>/dev/null; then
-            [ "$(printf '%s\n%s\n' "$_patch" "$_safe" | LC_ALL=C sort | head -n1)" = "$_patch" ] && _patch_ok=1
-        else
-            _patch_ok=1
-        fi ;; esac
+        # Reject pre-2020 epoch garbage (e.g. stale 1971-02-05 copies from
+        # the empty-patch era): lexically <= safe, but never a real patch.
+        _sane=0
+        [ "$(printf '%s\n%s\n' "2020-01-01" "$_patch" | LC_ALL=C sort | head -n1)" = "2020-01-01" ] && _sane=1
+        if [ "$_sane" = 1 ]; then
+            if as_on safe_patch 2>/dev/null; then
+                [ "$(printf '%s\n%s\n' "$_patch" "$_safe" | LC_ALL=C sort | head -n1)" = "$_patch" ] && _patch_ok=1
+            else
+                _patch_ok=1
+            fi
+        fi
+        unset _sane ;; esac
     _kb_state
     _kbname=$(st_get keybox_name 2>/dev/null); [ -n "$_kbname" ] || _kbname="keybox.xml"
+    case "$_kbname" in repo_*.xml) _kbname="keybox.xml" ;; esac
     _zyg=$(_zyg_injected)
     _tee=0; pidof TEESimulator >/dev/null 2>&1 && _tee=1
     _tgt=0; grep -q 'com\.google\.android\.gms' "$CONFIG_DIR/target.txt" 2>/dev/null && _tgt=1
@@ -174,16 +312,22 @@ status() {
     done
     unset _c
     _overall=ok
-    if [ "$_patch_ok" = 0 ] || [ "$KB_PRESENT" = 0 ] || [ "$KB_APPROVED" = 0 ]; then
+    if [ "$_patch_ok" = 0 ] || [ "$KB_PRESENT" = 0 ] || [ "$KB_APPROVED" = 0 ] || [ "$KB_REVOKED" = 1 ]; then
         _overall=fail
     elif [ "$_zyg" = 0 ] || [ "$_tee" = 0 ] || [ "$_tgt" = 0 ] || [ "$_conf" -gt 0 ]; then
         _overall=warn
     fi
     _expired=0
-    case "$KB_EXPIRES" in ????-??-??)
-        _today=$(date '+%Y-%m-%d' 2>/dev/null)
-        [ "$(printf '%s\n%s\n' "$KB_EXPIRES" "$_today" | LC_ALL=C sort | head -n1)" = "$KB_EXPIRES" ] && { _overall=fail; _expired=1; }
-        unset _today ;; esac
+    if [ -n "$KB_EXPIRES_EPOCH" ]; then
+        _now=$(date +%s 2>/dev/null)
+        case "$_now" in ''|*[!0-9]*) ;; *) [ "$KB_EXPIRES_EPOCH" -le "$_now" ] && { _overall=fail; _expired=1; } ;; esac
+        unset _now
+    else
+        case "$KB_EXPIRES" in ????-??-??)
+            _today=$(date '+%Y-%m-%d' 2>/dev/null)
+            [ "$(printf '%s\n%s\n' "$KB_EXPIRES" "$_today" | LC_ALL=C sort | head -n1)" = "$KB_EXPIRES" ] && { _overall=fail; _expired=1; }
+            unset _today ;; esac
+    fi
     # Integrity level the discs show: 0 = below BASIC, 1 = BASIC,
     # 2 = DEVICE, 3 = STRONG (local estimate, progressive left→right).
     # BASIC needs a recognised fingerprint AND an attestation key on disk;
@@ -191,7 +335,7 @@ status() {
     # verified on-device; other builds stall at BASIC server-side),
     # target coverage and a live TEE engine.
     _level=0
-    if [ "$_patch_ok" = 1 ] && [ "$KB_PRESENT" = 1 ]; then
+    if [ "$_patch_ok" = 1 ] && [ "$KB_PRESENT" = 1 ] && [ "$KB_REVOKED" = 0 ]; then
         _level=1
         case "$_device" in kodiak|cubs) _allowl=1 ;; *) _allowl=0 ;; esac
         if [ "$_allowl" = 1 ] && [ "$_tgt" = 1 ] && [ "$_zyg" != 0 ] && [ "$_tee" = 1 ]; then _level=2; fi
@@ -205,7 +349,11 @@ status() {
     kv fp_model "$_model"; kv fp_device "$_device"; kv fp_patch "$_patch"
     kv safe_patch "$_safe"; kv patch_ok "$_patch_ok"
     kv kb_present "$KB_PRESENT"; kv kb_size "$KB_SIZE"; kv kb_name "$_kbname"
+    kv kb_source "$(as_get kb_source 2>/dev/null)"
     kv kb_approved "$KB_APPROVED"; kv kb_expires "$KB_EXPIRES"; kv kb_age_days "$KB_AGE"
+    kv kb_expires_at "${KB_EXPIRES_AT:-$KB_EXPIRES}"
+    kv kb_revoked "$KB_REVOKED"
+    kv kb_expired "$_expired"
     kv zyg_injected "$_zyg"; kv tee_running "$_tee"; kv target_gms "$_tgt"
     kv conflicts "$_conf"
     unset _pf _model _device _patch _safe _patch_ok _kbname _zyg _tee _tgt _conf _overall _level _expired
@@ -224,7 +372,7 @@ fix() {
     _safe=$(safe_patch_date)
     _patch_ok=0
     case "$_patch" in ????-??-??)
-        [ "$(printf '%s\n%s\n' "$_patch" "$_safe" | LC_ALL=C sort | head -n1)" = "$_patch" ] && _patch_ok=1 ;; esac
+        [ "$(printf '%s\n%s\n' "2020-01-01" "$_patch" | LC_ALL=C sort | head -n1)" = "2020-01-01" ] && [ "$(printf '%s\n%s\n' "$_patch" "$_safe" | LC_ALL=C sort | head -n1)" = "$_patch" ] && _patch_ok=1 ;; esac
     if [ "$_patch_ok" = 0 ]; then
         if as_on custom_pif 2>/dev/null; then
             sh "$MODPATH/sync_patch.sh" boot >/dev/null 2>&1 || _err="patch sync failed"
@@ -238,14 +386,41 @@ fix() {
         fi
     fi
     _kb_state
-    if [ "$KB_PRESENT" = 0 ] || [ "$KB_APPROVED" = 0 ]; then
+    _kb_expired=0
+    if [ -n "$KB_EXPIRES_EPOCH" ]; then
+        _now=$(date +%s 2>/dev/null)
+        case "$_now" in ''|*[!0-9]*) ;; *) [ "$KB_EXPIRES_EPOCH" -le "$_now" ] && _kb_expired=1 ;; esac
+        unset _now
+    else
+        case "$KB_EXPIRES" in ????-??-??)
+            _td=$(date '+%Y-%m-%d' 2>/dev/null)
+            [ "$(printf '%s\n%s\n' "$KB_EXPIRES" "$_td" | LC_ALL=C sort | head -n1)" = "$KB_EXPIRES" ] && _kb_expired=1
+            unset _td ;;
+        esac
+    fi
+    if [ "$KB_PRESENT" = 0 ] || [ "$KB_APPROVED" = 0 ] || [ "$_kb_expired" = 1 ] || [ "$KB_REVOKED" = 1 ]; then
         if as_on custom_keybox 2>/dev/null; then
-            [ "$KB_PRESENT" = 0 ] && _err="custom keybox missing"
+            # A revoked/expired/missing custom key cannot attest at all:
+            # preserve it as .revoked.bak, fetch a fresh one through the
+            # normal source selection, then restore custom mode so the
+            # user's manual-management choice is kept.
+            [ -s "$KB_FILE" ] && cp -f "$KB_FILE" "$KB_FILE.revoked.bak" 2>/dev/null
+            as_set custom_keybox 0 2>/dev/null
+            sh "$MODPATH/keybox_fetch.sh" >/dev/null 2>&1
+            as_set custom_keybox 1 2>/dev/null
+            st_set keybox_name "keybox.xml" 2>/dev/null
+            _kb_state
+            if [ "$KB_PRESENT" = 0 ] || [ "$KB_REVOKED" = 1 ]; then
+                _err="custom keybox refresh failed"
+            else
+                echo "doctor: bad keybox replaced with fresh fetch"
+            fi
         else
             sh "$MODPATH/keybox_fetch.sh" >/dev/null 2>&1 || true
             echo "doctor: keybox refreshed"
         fi
     fi
+    unset _kb_expired
     sh "$MODPATH/sync_patch.sh" boot >/dev/null 2>&1 || true
     as_killpi 2>/dev/null || true
     unset _pf _patch _safe _patch_ok

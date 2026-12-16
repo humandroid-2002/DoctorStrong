@@ -112,6 +112,51 @@ get_status() {
     return 1
 }
 
+# Cache Google's attestation revocation list (serial -> REVOKED/SUSPENDED)
+# for doctor.sh's offline check. Refreshed at most hourly and only on the
+# auto/manual paths that already hit the network; failures keep the last
+# cached copy (doctor then simply reports not-revoked).
+fetch_index() {
+    _base=$(printf '%s' "$URL" | sed 's|/status$||')
+    _out="$AS_DIR/keys_index.json"; _tmp="$_out.tmp"
+    if [ -s "$_out" ]; then
+        _mt=$(stat -c %Y "$_out" 2>/dev/null); _nw=$(date +%s 2>/dev/null)
+        case "$_mt" in ''|*[!0-9]*) ;; *) case "$_nw" in ''|*[!0-9]*) ;; *) [ $((_nw - _mt)) -lt 3600 ] && return 0 ;; esac ;; esac
+        unset _mt _nw
+    fi
+    rm -f "$_tmp"
+    if [ -n "$SF_ABI" ] && [ -x "$ASFETCH" ]; then
+        bounded 30 "$ASFETCH" -T 15 -o "$_tmp" "$_base/keys.json" 2>/dev/null && [ -s "$_tmp" ] && { mv -f "$_tmp" "$_out"; chmod 644 "$_out" 2>/dev/null; return 0; }
+    fi
+    if [ -n "$BB" ]; then
+        bounded 30 "$BB" wget -q -T 15 -O "$_tmp" "$_base/keys.json" 2>/dev/null && [ -s "$_tmp" ] && { mv -f "$_tmp" "$_out"; chmod 644 "$_out" 2>/dev/null; return 0; }
+    fi
+    if command -v curl >/dev/null 2>&1; then
+        bounded 30 curl -fsSL --connect-timeout 10 --max-time 25 -o "$_tmp" "$_base/keys.json" 2>/dev/null && [ -s "$_tmp" ] && { mv -f "$_tmp" "$_out"; chmod 644 "$_out" 2>/dev/null; return 0; }
+    fi
+    rm -f "$_tmp"; return 1
+}
+
+fetch_crl() {
+    _out="$AS_DIR/attestation_status.json"; _tmp="$_out.tmp"
+    if [ -s "$_out" ]; then
+        _mt=$(stat -c %Y "$_out" 2>/dev/null); _nw=$(date +%s 2>/dev/null)
+        case "$_mt" in ''|*[!0-9]*) ;; *) case "$_nw" in ''|*[!0-9]*) ;; *) [ $((_nw - _mt)) -lt 3600 ] && return 0 ;; esac ;; esac
+        unset _mt _nw
+    fi
+    rm -f "$_tmp"
+    if [ -n "$SF_ABI" ] && [ -x "$ASFETCH" ]; then
+        bounded 30 "$ASFETCH" -T 15 -o "$_tmp" "https://android.googleapis.com/attestation/status" 2>/dev/null && [ -s "$_tmp" ] && { mv -f "$_tmp" "$_out"; chmod 644 "$_out" 2>/dev/null; return 0; }
+    fi
+    if [ -n "$BB" ]; then
+        bounded 30 "$BB" wget -q -T 15 -O "$_tmp" "https://android.googleapis.com/attestation/status" 2>/dev/null && [ -s "$_tmp" ] && { mv -f "$_tmp" "$_out"; chmod 644 "$_out" 2>/dev/null; return 0; }
+    fi
+    if command -v curl >/dev/null 2>&1; then
+        bounded 30 curl -fsSL --connect-timeout 10 --max-time 25 -o "$_tmp" "https://android.googleapis.com/attestation/status" 2>/dev/null && [ -s "$_tmp" ] && { mv -f "$_tmp" "$_out"; chmod 644 "$_out" 2>/dev/null; return 0; }
+    fi
+    rm -f "$_tmp"; return 1
+}
+
 # --- optional status notification (opt-in: status_notify, default off) -------
 # Post one self-replacing notification with the current integrity level whenever
 # the server status CHANGES (hourly auto) or on every Action (manual). Off unless
@@ -159,6 +204,8 @@ status_notify() {   # $1 = status string (emoji dots, already validated)
 # overall), not the mirror's health — a broken local install previously
 # kept showing server greens while integrity was down. The server string
 # is only the fallback when doctor.sh is unavailable.
+fetch_crl || true
+fetch_index || true
 _local=""; _lvl=""
 if [ -f "$MODPATH/doctor.sh" ]; then
     _lv=$(sh "$MODPATH/doctor.sh" status 2>/dev/null | sed -n 's/^level=//p' | head -1)

@@ -100,7 +100,7 @@ as_killpi() {
 }
 
 # Every setting there is, in the order the config file lists them.
-AS_KEYS="auto_fp auto_keybox status_indicator status_notify rom_spoof_block spoof_patch_props
+AS_KEYS="auto_fp auto_keybox kb_source status_indicator status_notify rom_spoof_block spoof_patch_props
          force_patch_props logcat_cleanup prop_unify denylist_gms auto_target hide_rom_markers
          custom_keybox custom_pif patch_system patch_vendor patch_boot patch_all patch_pin safe_patch boot_hash
          interval_sec check_mode"
@@ -118,6 +118,7 @@ as_default() {
         custom_keybox|custom_pif|spoof_patch_props|force_patch_props|hide_rom_markers|status_notify) echo 0 ;;
         interval_sec) echo 3600 ;;
         check_mode) echo both ;;
+        kb_source) echo repo ;;
         patch_pin) echo "" ;;
         *) echo "" ;;
     esac

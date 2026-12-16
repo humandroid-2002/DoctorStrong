@@ -144,7 +144,39 @@ TMP=$(as_tmp "keybox.$$")
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
-try_fetch "$TMP/key" "$KEY_URL" || { log "download failed on all engines ($KEY_URL)"; exit 1; }
+# Source selection (WebUI Diagnostics > Keybox source):
+#   repo (default)   — newest-expiry RKP key from the mirror index
+#                      ($BASE_URL/keys.json); Evoker /key keys sometimes
+#                      carry TEE attestation problems, RKP-chained repo
+#                      keys do not. Any repo failure falls back to /key.
+#   evoker           — the mirror's single /key payload (base64)
+KB_SRC=$(as_get kb_source 2>/dev/null); case "$KB_SRC" in repo|evoker) ;; *) KB_SRC=repo ;; esac
+_raw=""
+if [ "$KB_SRC" = repo ]; then
+    if try_fetch "$TMP/keys.json" "$BASE_URL/keys.json"; then
+        _now=$(date -u '+%Y-%m-%dT%H:%M:%S+00:00' 2>/dev/null)
+        _entry=$(tr -d '\n' < "$TMP/keys.json" | sed 's/"sha256_xml"/\n"sha256_xml"/g' | while IFS= read -r _e; do
+            case "$_e" in *'"chain_ok": true'*'"key_match": true'*|*'"key_match": true'*'"chain_ok": true'*) ;; *) continue ;; esac
+            case "$_e" in *'"kind": "rkp"'*) ;; *) continue ;; esac
+            printf '%s' "$_e" | grep -qE '"status": ?"revoked"|"crl_revoked": ?true' && continue
+            _exp=$(printf '%s' "$_e" | grep -o '"expires_at": "[^"]*"' | head -1 | sed 's/.*: "//;s/"$//')
+            case "$_exp" in ????-??-??T*) ;; *) continue ;; esac
+            [ "$(printf '%s\n%s\n' "$_now" "$_exp" | LC_ALL=C sort | head -n1)" = "$_now" ] || continue
+            _f=$(printf '%s' "$_e" | grep -o '"file": "[^"]*"' | head -1 | sed 's/.*: "//;s/"$//')
+            [ -n "$_f" ] && printf '%s %s\n' "$_exp" "$_f"
+        done | LC_ALL=C sort -r | head -1 | cut -d' ' -f2-)
+        if [ -n "$_entry" ]; then
+            log "repo source: $BASE_URL/$_entry"
+            _raw="$BASE_URL/$_entry"
+        else
+            log "repo index: no eligible RKP key — falling back to /key."
+        fi
+    else
+        log "repo index download failed — falling back to /key."
+    fi
+fi
+[ -n "$_raw" ] || _raw="$KEY_URL"
+try_fetch "$TMP/key" "$_raw" || { log "download failed on all engines ($_raw)"; exit 1; }
 
 if [ ! -s "$TMP/key" ]; then
     log "downloaded file is empty."
@@ -152,17 +184,20 @@ if [ ! -s "$TMP/key" ]; then
 fi
 
 # ---- Decode ----
-# Always decode the downloaded payload, regardless of cache state. That
-# way we can compare the upstream XML byte-for-byte against the file
-# currently on disk — which catches the "user manually swapped the
-# keybox under us" case that a STATE-file-based cache would miss.
-$B64DEC < "$TMP/key" > "$TMP/keybox.xml" 2>/dev/null
+# /key payloads are base64; repo index files are raw XML. Always decode/
+# copy regardless of cache state so the on-disk XML comparison below
+# catches the "user manually swapped the keybox under us" case.
+if head -c 512 "$TMP/key" | grep -q '<'; then
+    cp -f "$TMP/key" "$TMP/keybox.xml"
+else
+    $B64DEC < "$TMP/key" > "$TMP/keybox.xml" 2>/dev/null
+fi
 if [ ! -s "$TMP/keybox.xml" ]; then
-    log "base64 decode produced empty output — bad payload."
+    log "decode produced empty output — bad payload."
     exit 1
 fi
 if ! head -c 4096 "$TMP/keybox.xml" | grep -q "Keybox"; then
-    log "decoded payload does not look like a keybox — discarding."
+    log "payload does not look like a keybox — discarding."
     exit 1
 fi
 

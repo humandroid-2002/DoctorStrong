@@ -63,7 +63,7 @@
   window.addEventListener("pagehide",flushNow);
 
   var DEFAULTS={auto_fp:"1",auto_keybox:"1",status_indicator:"1",status_notify:"0",rom_spoof_block:"1",
-    spoof_patch_props:"0",custom_keybox:"0",custom_pif:"0",interval_sec:"3600",check_mode:"both",hide_rom_markers:"0",auto_target:"1",safe_patch:"1",patch_pin:""};
+    spoof_patch_props:"0",custom_keybox:"0",custom_pif:"0",interval_sec:"3600",check_mode:"both",kb_source:"repo",hide_rom_markers:"0",auto_target:"1",safe_patch:"1",patch_pin:""};
   function conf(S,k){ return (S[k]!==undefined&&S[k]!=="")?S[k]:DEFAULTS[k]; }
 
   // ---- toast (mock element) ----
@@ -176,6 +176,7 @@
     var _rmShort=(_rmMode==="interval"?tr("rm_interval","Every interval"):(_rmMode==="loss"?tr("rm_loss","On loss"):tr("rm_both","Both")));
     var iv=q('[data-k="check every interval"] .val'); if(iv) iv.textContent=fmtMins(mins)+" · "+_rmShort;
     curInterval=mins; curRepairMode=_rmMode;
+    qa(".kb-src").forEach(function(b){ b.classList.toggle("solid",b.dataset.src===(S.kb_source||"repo")); });
     // Advanced: ROM + targeting
     setToggle("block rom spoof pixelprops pihooks", conf(S,"rom_spoof_block")==="1");
     setToggle("hide rom identity version", conf(S,"hide_rom_markers")==="1");
@@ -616,7 +617,7 @@
     ksuExec("cp -f "+shq(KEYBOX)+" "+shq(KEYBOX+".bak")+" 2>/dev/null; cp -f "+shq(srcPath)+" "+shq(KEYBOX)+" && chmod 600 "+shq(KEYBOX)+" && sh "+shq(STORE)+" set custom_keybox 1 && sh "+shq(STORE)+" state-set keybox_name "+shq(dispName)).then(function(r){
       if(r.errno===0){ deferBg('. "'+MOD+'/attest.sh" 2>/dev/null; command -v teesim_gen_config >/dev/null 2>&1 && teesim_gen_config');
         var h=q('#ckPick .txt .h'),s=q('#ckPick .txt .s'); if(h)h.textContent=String(dispName).replace(/\.xml$/i,""); if(s)s.textContent=tr("ck_selk","Selected keybox");
-        if(ckDel)ckDel.hidden=false; var sw=document.getElementById("ckSw"); if(sw)sw.checked=true; var cp=document.getElementById("ckPick"); if(cp)cp.classList.add("reveal"); setAutoKbDisabled(true); ckRefresh(); closeM(kblibModal); toast(tr("t_kb_selected","Keybox selected:")+" "+dispName,3000); }
+        if(ckDel)ckDel.hidden=false; var sw=document.getElementById("ckSw"); if(sw)sw.checked=true; var cp=document.getElementById("ckPick"); if(cp)cp.classList.add("reveal"); setAutoKbDisabled(true); ckRefresh(); fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); closeM(kblibModal); toast(tr("t_kb_selected","Keybox selected:")+" "+dispName,3000); }
       else toast(tr("kb_lib_fail","Apply failed"),3000);
     });
   }
@@ -632,7 +633,7 @@
       rows.forEach(function(p){ var fn=p[0],sub=[kbSize(p[1]),kbDate(p[2])].filter(Boolean).join(" · ");
         if(fn==="keybox.xml") html+=kbLibRow(fn,(name||fn).replace(/\.xml$/i,""),(tr("kb_lib_active","Active")+(sub?(" · "+sub):"")),true,null);
         else if(fn==="keybox.xml.bak") html+=kbLibRow(fn,tr("kb_lib_backup","Backup"),sub,false,null);
-        else html+=kbLibRow(fn,fn.replace(/\.xml$/i,""),sub,false,fn); });
+        else html+=kbLibRow(fn,/^repo_\d+\.xml$/.test(fn)?"keybox.xml":fn.replace(/\.xml$/i,""),sub,false,fn); });
       if(!rows.length) html+='<div class="beta-loading">'+esc(tr("kb_lib_empty","No keybox files found"))+'</div>';
       kblibList.innerHTML='<div class="card">'+html+'</div>';
       renderKbEntries();
@@ -650,7 +651,7 @@
     var it=e.target&&e.target.closest?e.target.closest(".appitem"):null; if(!it) return; var v=it.getAttribute("data-v");
     if(v==="__repo"){ closeM(kblibModal); openKbRepo(); return; }
     if(v==="__auto"){ deferBg('sh '+shq(STORE)+' set custom_keybox 0; sh '+shq(STORE)+' state-del keybox_name; rm -f '+shq(KEYBOX)+'; sh "'+MOD+'/keybox_fetch.sh" >/dev/null 2>&1; . "'+MOD+'/attest.sh" 2>/dev/null; command -v teesim_gen_config >/dev/null 2>&1 && teesim_gen_config');
-      var sw=document.getElementById("ckSw"); if(sw)sw.checked=false; var cp=document.getElementById("ckPick"); if(cp)cp.classList.remove("reveal"); setAutoKbDisabled(false); if(ckDel)ckDel.hidden=true; closeM(kblibModal); ckRefresh(); toast(tr("t_back_kb","Back to automatic keybox"),3000); return; }
+      var sw=document.getElementById("ckSw"); if(sw)sw.checked=false; var cp=document.getElementById("ckPick"); if(cp)cp.classList.remove("reveal"); setAutoKbDisabled(false); if(ckDel)ckDel.hidden=true; closeM(kblibModal); ckRefresh(); setTimeout(function(){ fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); },8000); toast(tr("t_back_kb","Back to automatic keybox"),3000); return; }
     if(v==="keybox.xml") return;
     kbLibActivate(CFG+"/"+v, v==="keybox.xml.bak"?"backup":v);
   });
@@ -663,8 +664,8 @@
     else if(t.type==="error"){ closeKbRepo(); toast(tr("kb_repo_err","Repo error")+(t.identity?(": "+t.identity):""),3500); } }
   function kbRepoApply(url){ if(!url) return;
     fetch(url).then(function(r){ if(!r.ok) throw 0; return r.text(); }).then(function(txt){ txt=(txt||"").trim(); if(!txt||!/Keybox|AndroidAttestation/.test(txt)) throw 0;
-      var fn="repo_"+Date.now()+".xml";
-      ksuExec("cat > "+shq(CFG+"/"+fn)+" <<'KB_EOF'\n"+txt+"\nKB_EOF\nchmod 600 "+shq(CFG+"/"+fn)+" && ( grep -qxF "+shq(fn)+" "+shq(AS+"/imported")+" 2>/dev/null || printf '%s\\n' "+shq(fn)+" >> "+shq(AS+"/imported")+" )").then(function(r){ if(r.errno===0) kbLibActivate(CFG+"/"+fn,fn); else toast(tr("kb_repo_err","Repo error"),3500); });
+      var tmp="/data/local/tmp/kb_repo_dl.xml";
+      ksuExec("cat > "+shq(tmp)+" <<'KB_EOF'\n"+txt+"\nKB_EOF\nchmod 644 "+shq(tmp)).then(function(r){ if(r.errno===0) kbLibActivate(tmp,"keybox.xml"); else toast(tr("kb_repo_err","Repo error"),3500); });
     }).catch(function(){ toast(tr("kb_repo_err","Repo error"),3500); }); }
   function openKbRepo(){ var ov=document.getElementById("kbRepoOverlay"),host=document.getElementById("kbRepoHost"),load=document.getElementById("kbRepoLoading"); if(!ov||!host) return;
     if(!kbRepoInit){ kbRepoInit=true; window.addEventListener("message",kbRepoMsg); }
@@ -893,7 +894,7 @@
       }
       ksuExec("mkdir -p "+shq(CFG)+" && cp -f "+shq(KEYBOX)+" "+shq(KEYBOX+".bak")+" 2>/dev/null; cp -f "+shq(path)+" "+shq(KEYBOX)+" && chmod 600 "+shq(KEYBOX)+" && sh "+shq(STORE)+" state-set keybox_name "+shq(name)).then(function(){ closeM(fmModal);
         var h=q('#ckPick .txt .h'), s=q('#ckPick .txt .s'); if(h) h.textContent=name.replace(/\.xml$/i,""); if(s) s.textContent=tr("ck_selk","Selected keybox");
-        if(ckDel) ckDel.hidden=false; ckRefresh(); toast(tr("t_kb_selected","Keybox selected:")+" "+name,3000); });
+        if(ckDel) ckDel.hidden=false; ckRefresh(); fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); toast(tr("t_kb_selected","Keybox selected:")+" "+name,3000); });
     });
   }
   function ckRefresh(){ ksuExec("if [ -s "+shq(KEYBOX)+" ]; then echo \"$(wc -c < "+shq(KEYBOX)+")|$(sed -n 's/^keybox_name=//p' "+shq(AS+"/state")+" 2>/dev/null | head -1)\"; else echo '0|'; fi").then(function(r){ var parts=(r.stdout||"0|").trim().split("|"); var bytes=parseInt(parts[0],10)||0; var nm=parts[1]||""; var s=q('#ckPick .txt .s'),h=q('#ckPick .txt .h'); if(bytes>0&&h&&s){ h.textContent=(nm||"keybox.xml").replace(/\.xml$/i,""); s.textContent=tr("ck_selk","Selected keybox"); } if(bytes>0&&ckDel) ckDel.hidden=false; }); }
@@ -1037,12 +1038,16 @@
     var kbSub,kbTxt,kbCls="";
     if(o.kb_present==="0"){ kbSub=tr("doc_missing","Missing"); kbTxt=tr("doc_missing","Missing"); kbCls="bad"; }
     else { var parts=[]; if(o.kb_name) parts.push(o.kb_name);
+      if(o.kb_source) parts.push(o.kb_source==="repo"?tr("kb_src_repo","RKP"):tr("kb_src_ev","Evoker"));
       if(o.kb_approved==="1") parts.push(tr("doc_approved","Approved"));
       else if(o.kb_approved==="0") parts.push(tr("doc_notapproved","NOT_APPROVED"));
-      if(o.kb_expires&&o.kb_expires!=="unknown") parts.push(tr("doc_expires","expires")+" "+o.kb_expires);
+      var _exp=(o.kb_expires_at&&o.kb_expires_at!=="unknown")?o.kb_expires_at:o.kb_expires;
+      if(_exp&&_exp!=="unknown") parts.push(tr("doc_expires","expires")+" "+_exp);
       else if(o.kb_age_days!=="") parts.push(o.kb_age_days+"d");
       kbSub=parts.join(" · ")||"keybox.xml";
-      if(o.kb_approved==="0"){ kbTxt=tr("doc_bad","Bad"); kbCls="bad"; }
+      if(o.kb_revoked==="1"){ kbTxt=tr("doc_revoked","Revoked"); kbCls="bad"; }
+      else if(o.kb_expired==="1"){ kbTxt=tr("doc_expired","Expired"); kbCls="bad"; }
+      else if(o.kb_approved==="0"){ kbTxt=tr("doc_bad","Bad"); kbCls="bad"; }
       else if(o.kb_approved==="1"){ kbTxt="OK"; }
       else { kbTxt="OK"; } }
     docSet("docKbSub",kbSub); docBadge("docKbBadge",kbTxt,kbCls);
@@ -1070,7 +1075,8 @@
         if(_tries>40||/(^|\n)OK\b/.test(out)||/ERR/.test(out)){ clearInterval(_iv); docBusy=false; docFixBtn.disabled=false; docFixBtn.style.opacity=""; fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); } });
     },1500); });
   var docRefBtn=document.getElementById("docRefresh");
-  if(docRefBtn) docRefBtn.addEventListener("click",function(){ fetchDoctor(); });
+  if(docRefBtn) docRefBtn.addEventListener("click",function(){ fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); setTimeout(function(){ refreshStatus(); },4000); });
+  qa(".kb-src").forEach(function(b){ b.addEventListener("click",function(){ var v=b.dataset.src; qa(".kb-src").forEach(function(x){ x.classList.toggle("solid",x===b); }); setting("kb_source",v); flushNow(); if(__lastS) __lastS.kb_source=v; deferBg('sh "'+MOD+'/keybox_fetch.sh" >/dev/null 2>&1'); setTimeout(function(){ fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); },8000); toast(tr("kb_src_t","Keybox source")+": "+(v==="repo"?tr("kb_src_repo","RKP"):tr("kb_src_ev","Evoker")),3000); }); });
   fetchDoctor();
 
   // ---- log viewer ----

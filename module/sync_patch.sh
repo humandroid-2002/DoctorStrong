@@ -37,6 +37,10 @@ for f in "$MODPATH/custom.pif.prop" "$MODPATH/pif.prop" \
          "$CONFIG_DIR/custom.pif.prop" "$CONFIG_DIR/pif.prop"; do
     [ -s "$f" ] || continue
     SP=$(grep -m1 '^SECURITY_PATCH=' "$f" | cut -d= -f2- | tr -d ' "'\''\r')
+    # Skip stale epoch garbage (e.g. 1971-02-05 from the empty-patch era):
+    # a later healthy copy wins, else the getprop fallback below applies
+    # instead of poisoning security_patch.txt and /data/adb/pif.prop.
+    case "$SP" in 19[0-9][0-9]-*|20[0-1][0-9]-*) SP=""; continue ;; esac
     [ -n "$SP" ] && { SRC="$f"; break; }
 done
 

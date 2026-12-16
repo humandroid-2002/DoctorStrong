@@ -385,46 +385,55 @@ fi
 # kick running banking apps for cosmetic refreshes.
 
 # --- Doctor watchdog (Repair schedule: loss / both) -------------------------
-# Polls the local level every 5 min and runs doctor fix promptly when it
-# drops below STRONG for a fixable reason (patch broken, keybox
-# missing/expired), instead of waiting for the interval tick below.
-# Attempts are throttled to at most once per interval_sec (state
-# doctor_last_fix), so an unfixable/server-capped verdict cannot spin
-# the fetchers. In interval-only mode this block idles (one cheap
-# config read per poll).
+# Polls the local level every minute in loss/both modes. The first
+# observed drop below STRONG for a fixable reason (patch broken, keybox
+# missing/expired/revoked) repairs immediately — a fresh loss needs no
+# timer — while repeats while still broken are throttled to one attempt
+# per 5 min so an unfixable/server-capped verdict cannot spin the
+# fetchers. Level-3 polls reset both markers. In interval-only mode
+# this block idles (one cheap config read per poll).
 {
     while true; do
-        sleep 300
+        sleep 60
         _cmode=$(as_get check_mode 2>/dev/null)
         case "$_cmode" in loss|both) ;; *) continue ;; esac
         [ -x "$MODDIR/doctor.sh" ] || continue
         _dst=$(sh "$MODDIR/doctor.sh" status 2>/dev/null)
         _dlv=$(printf '%s\n' "$_dst" | sed -n 's/^level=//p' | head -1)
+        case "$_dlv" in ''|*[!0-9]*) continue ;; esac
+        _prev=$(st_get doctor_last_level 2>/dev/null)
         if [ "$_dlv" = 3 ]; then
             st_set doctor_last_fix 0 2>/dev/null
+            st_set doctor_last_level 3 2>/dev/null
             continue
         fi
         _dpok=$(printf '%s\n' "$_dst" | sed -n 's/^patch_ok=//p' | head -1)
         _dkb=$(printf '%s\n' "$_dst" | sed -n 's/^kb_present=//p' | head -1)
+        _dkrev=$(printf '%s\n' "$_dst" | sed -n 's/^kb_revoked=//p' | head -1)
         _dexp=$(printf '%s\n' "$_dst" | sed -n 's/^kb_expires=//p' | head -1)
         _dtoday=$(date '+%Y-%m-%d' 2>/dev/null)
         _fix=0
         [ "$_dpok" = 0 ] && _fix=1
         [ "$_dkb" = 0 ] && _fix=1
+        [ "$_dkrev" = 1 ] && _fix=1
         case "$_dexp" in ????-??-??)
             [ "$(printf '%s\n%s\n' "$_dexp" "$_dtoday" | LC_ALL=C sort | head -n1)" = "$_dexp" ] && _fix=1 ;;
         esac
-        unset _dst _dlv _dpok _dkb _dexp _dtoday
+        unset _dst _dpok _dkb _dkrev _dexp _dtoday
+        st_set doctor_last_level "$_dlv" 2>/dev/null
         [ "$_fix" = 0 ] && continue
         _now=$(date +%s 2>/dev/null); _last=$(st_get doctor_last_fix 2>/dev/null)
         case "$_now" in ''|*[!0-9]*) continue ;; esac
         case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-        [ $((_now - _last)) -lt "$(as_int interval_sec 3600)" ] && continue
+        # Fresh drop below STRONG (previous poll was level 3, or first
+        # poll ever): repair now. Still broken on later polls: at most
+        # one attempt per 5 minutes.
+        if [ "$_prev" != 3 ] && [ $((_now - _last)) -lt 300 ]; then continue; fi
         st_set doctor_last_fix "$_now" 2>/dev/null
         log -t "DoctorStrong-watchdog" "doctor: below STRONG with fixable breakage — repairing"
         sh "$MODDIR/doctor.sh" fix 2>&1 | log -t "DoctorStrong-watchdog"
         [ -x "$MODDIR/status_fetch.sh" ] && sh "$MODDIR/status_fetch.sh" >/dev/null 2>&1
-        unset _cmode _now _last _fix
+        unset _cmode _now _last _fix _prev
     done
 } &
 {
@@ -525,11 +534,13 @@ fi
             _dlv=$(printf '%s\n' "$_dst" | sed -n 's/^level=//p' | head -1)
             _dpok=$(printf '%s\n' "$_dst" | sed -n 's/^patch_ok=//p' | head -1)
             _dkb=$(printf '%s\n' "$_dst" | sed -n 's/^kb_present=//p' | head -1)
+            _dkrev=$(printf '%s\n' "$_dst" | sed -n 's/^kb_revoked=//p' | head -1)
             _dexp=$(printf '%s\n' "$_dst" | sed -n 's/^kb_expires=//p' | head -1)
             _dtoday=$(date '+%Y-%m-%d' 2>/dev/null)
             _fix=0
             [ "$_dpok" = 0 ] && _fix=1
             [ "$_dkb" = 0 ] && _fix=1
+            [ "$_dkrev" = 1 ] && _fix=1
             case "$_dexp" in ????-??-??)
                 [ "$(printf '%s\n%s\n' "$_dexp" "$_dtoday" | LC_ALL=C sort | head -n1)" = "$_dexp" ] && _fix=1 ;;
             esac
@@ -537,7 +548,7 @@ fi
                 log -t "DoctorStrong-hourly" "doctor: level=${_dlv:-?} with fixable breakage — repairing"
                 sh "$MODDIR/doctor.sh" fix 2>&1 | log -t "DoctorStrong-hourly"
             fi
-            unset _dst _dlv _dpok _dkb _dexp _dtoday _fix _cmode
+            unset _dst _dlv _dpok _dkb _dkrev _dexp _dtoday _fix _cmode
         fi
         # Status — independent of toggles; cheap GET, idempotent module.prop write
         if [ -x "$MODDIR/status_fetch.sh" ]; then

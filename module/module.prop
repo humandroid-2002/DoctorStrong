@@ -1,7 +1,7 @@
 id=tricky_store
 name=DoctorStrong
-version=v2.0.0
-versionCode=2000
+version=v2.0.1
+versionCode=2001
 author=Evokerr, JingMatrix, Enginex0, osm0sis, KOWX712
 description=Strong Play Integrity in one drop-in module. TEE-Simulator-RS + PlayIntegrityFork, auto-refreshed. Tap Action.
 updateJson=https://raw.githubusercontent.com/humandroid-2002/DoctorStrong/main/update.json
