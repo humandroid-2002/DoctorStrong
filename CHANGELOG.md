@@ -1,5 +1,13 @@
 # DoctorStrong changelog
 
+## v2.0.1
+
+**Fixes / improvements**
+- **Revoked keybox detection** — Doctor now checks the installed keybox chain against Google's official attestation status list and the mirror index: revoked/suspended keys (including soft-bans the lists only hint at) drop to level 0 with a Revoked badge instead of false greens.
+- **Repair replaces bad custom keyboxes** — a revoked/expired custom key is preserved as `.revoked.bak` and substituted with a fresh fetch (custom mode kept); Refresh in Diagnostics now also restamps `module.prop`.
+- **Watchdog reacts immediately** — “When STRONG is lost” polls every minute and repairs on the first observed drop below STRONG; repeats are throttled to 5 minutes.
+- **Expiry shown with time** — Keybox expiry in Diagnostics now includes the hour/minute (UTC) from the certificate, and the day-of-expiry false downgrade is fixed by comparing full timestamps.
+
 ## v2.0.0
 
 First DoctorStrong release (fork of AlwaysStrong).
