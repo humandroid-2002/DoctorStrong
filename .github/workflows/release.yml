@@ -4,16 +4,13 @@ name: Release
 # the installable zips on GitHub's runners and attaches them to the release.
 # They are produced from source here - never uploaded by hand.
 #
-# One tag ships the three release lines, all on the default TEESimulator-RS
-# keystore and all built from this tree:
-#   DoctorStrong-<ver>.zip           PlayIntegrityFork  + TEESimulator-RS
+# One tag ships the inject line on the default TEESimulator-RS keystore:
 #   DoctorStrong-<ver>-inject.zip    PlayIntegrityFix   + TEESimulator-RS
-#   DoctorStrong-<ver>-nopif.zip     PIF-less / Lite    + TEESimulator-RS
 #
-# The alternative keystore engines - TrickyStoreOSS (-TSOSS) and TEESimulator /
-# JingMatrix (-TEESIM) - are never released. They stay buildable
-# (`build.sh --engine trickystoreoss|teesim`) and the nightly workflow produces
-# them as artifacts; that is where they live.
+# Only the inject line is published as a release. The fork and Lite lines stay
+# buildable locally and in the nightly workflow; they are not attached to
+# releases. The alternative keystore engines - TrickyStoreOSS (-TSOSS) and
+# TEESimulator / JingMatrix (-TEESIM) - are never released either.
 
 on:
   push:
@@ -44,8 +41,8 @@ jobs:
         # sources makes build.sh package them as-is instead of needing Rust+NDK.
         run: find native -path '*/prebuilt/*' -type f -exec touch {} +
 
-      - name: Build the release zips (fork, inject, nopif on TEESimulator-RS)
-        run: bash build.sh
+      - name: Build the release zip (inject on TEESimulator-RS)
+        run: bash build.sh --variant inject
 
       - name: Release notes from CHANGELOG
         run: |
@@ -71,18 +68,17 @@ jobs:
           name: ${{ github.ref_name }}
           body_path: RELEASE_NOTES.md
           files: |
-            out/DoctorStrong-*.zip
+            out/DoctorStrong-*-inject.zip
           draft: false
           prerelease: false
           fail_on_unmatched_files: true
 
-      - name: Point the update manifests at this release
+      - name: Point the update manifest at this release
         # Installed modules poll their updateJson, so it has to name a release
         # that already exists — hence this runs after publish. Never fails the
         # release: a bad push here costs an edit, not the build.
         #
-        # The three release lines each carry an updateJson (fork -> update.json,
-        # inject -> update-inject.json, nopif -> update-nopif.json).
+        # Only the inject line is released, so only update-inject.json moves.
         continue-on-error: true
         run: |
           set -eu
@@ -93,7 +89,7 @@ jobs:
             exit 0
           fi
           git checkout main
-          # all lines carry the same version — module/module.prop defines it once
+          # module/module.prop defines the version once
           ver=$(sed -n 's/^version=//p' module/module.prop)
           code=$(sed -n 's/^versionCode=//p' module/module.prop)
           write_manifest() {
@@ -101,12 +97,10 @@ jobs:
             printf '{\n  "version": "%s",\n  "versionCode": %s,\n  "zipUrl": "https://github.com/%s/releases/download/%s/%s",\n  "changelog": "https://raw.githubusercontent.com/%s/main/CHANGELOG.md"\n}\n' \
               "$ver" "$code" "$GITHUB_REPOSITORY" "$tag" "$2" "$GITHUB_REPOSITORY" > "$1"
           }
-          write_manifest update.json        "DoctorStrong-${ver}.zip"
           write_manifest update-inject.json "DoctorStrong-${ver}-inject.zip"
-          write_manifest update-nopif.json  "DoctorStrong-${ver}-nopif.zip"
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add update.json update-inject.json update-nopif.json
-          git diff --cached --quiet && { echo "manifests already current"; exit 0; }
-          git commit -m "chore: point update manifests at $tag"
+          git add update-inject.json
+          git diff --cached --quiet && { echo "manifest already current"; exit 0; }
+          git commit -m "chore: point update manifest at $tag"
           git push origin main

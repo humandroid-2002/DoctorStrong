@@ -1,15 +1,16 @@
 #!/system/bin/sh
 # DoctorStrong — beta_pif.sh
-# Browse the bundled Pixel QPR3 Beta 5.1 fingerprints (pifs/, shipped with the
-# module) and hand a chosen one to import_pif.sh. No network: the picker lists
-# what the zip ships, so it can never show a banned Canary identity again.
+# Browse the bundled tested Pixel fingerprints (pifs/, shipped with the module)
+# and hand a chosen one to import_pif.sh. No network: the picker lists what the
+# zip ships, so it can never call a remote list that has moved on or gone stale.
 # The WebUI calls:
 #   sh beta_pif.sh list        -> one device codename per line (e.g. "kodiak")
 #   sh beta_pif.sh get <code>  -> import the bundled <code>.pif.prop; prints
 #                                 import_pif.sh's "OK" or "ERR: <reason>".
 #
-# The chosen beta is a complete custom.pif.prop, so import_pif.sh records it as a
-# custom pif (name + brand/model shown in the WebUI / Action, auto-fetch off).
+# The chosen beta is a complete pif.prop that import_pif.sh installs through the
+# engine adapter; it records it as a custom pif (name + brand/model shown in the
+# WebUI / Action, auto-fetch off).
 
 case "$0" in
     */*) MODPATH=$(cd "${0%/*}" 2>/dev/null && pwd) ;;
@@ -20,8 +21,8 @@ esac
 
 case "${1:-}" in
     list)
-        # The QPR3 Beta 5.1 props ship with the module. Listing is local: no
-        # API call, and no banned Canary identities.
+        # The bundled Pixel props ship with the module. Listing is local:
+        # no API call and no remote list that can go stale.
         for _f in "$MODPATH/pifs/"*.pif.prop; do
             [ -s "$_f" ] || continue
             basename "$_f" .pif.prop
@@ -35,18 +36,19 @@ case "${1:-}" in
         if ! grep -q '^FINGERPRINT=' "$_src" 2>/dev/null; then
             echo "ERR: not a fingerprint file"; exit 1
         fi
-        # Fork-format props already carry spoofVendingFinger=1, the flag that
-        # makes Play Store see the same Pixel identity as DroidGuard.
+        # import_pif.sh -> engine_install_pif preserves the full source and
+        # enforces the engine's own STRONG spoof flags.
         sh "$MODPATH/import_pif.sh" "$_src"
         ;;
     meta)
-        # "<code> <patch> <sdk>" per bundled fingerprint, for the picker rows.
+        # "<code>\t<model>\t<patch>\t<sdk>" per bundled fingerprint, for the picker rows.
         for _f in "$MODPATH/pifs/"*.pif.prop; do
             [ -s "$_f" ] || continue
             _c=$(basename "$_f" .pif.prop)
+            _m=$(sed -n 's/^MODEL=//p' "$_f" 2>/dev/null | head -1 | tr -d '\r')
             _p=$(sed -n 's/^SECURITY_PATCH=//p' "$_f" 2>/dev/null | head -1 | tr -d '\r')
             _s=$(sed -n 's/^DEVICE_INITIAL_SDK_INT=//p' "$_f" 2>/dev/null | head -1 | tr -d '\r')
-            printf '%s %s %s\n' "$_c" "${_p:-?}" "${_s:-?}"
+            printf '%s\t%s\t%s\t%s\n' "$_c" "${_m:-$_c}" "${_p:-?}" "${_s:-?}"
         done | sort
         ;;
     *)

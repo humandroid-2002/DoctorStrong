@@ -1,5 +1,9 @@
 # DoctorStrong changelog
 
+## v2.0.2
+
+- Added new PIFs.
+
 ## v2.0.1
 
 **Fixes / improvements**

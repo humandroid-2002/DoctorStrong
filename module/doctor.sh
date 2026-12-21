@@ -6,8 +6,9 @@
 #   sh doctor.sh logs <autopif|boot|reset|module>
 #                         -> tail of that log (WebUI log viewer)
 #
-# status checks are all local and read-only: active pif.prop patch vs the
-# rolling safe date, keybox presence/approval/expiry, zygisk injection into
+# status checks are all local and read-only: active pif.prop patch sanity (and
+# vs the rolling safe date only when the safe_patch opt-in is on), keybox
+# presence/approval/expiry, zygisk injection into
 # the DroidGuard sandbox (/proc/<pid>/maps), TEESimulator process, GMS in
 # target.txt, conflicting modules. fix only re-runs what status flags.
 
@@ -22,8 +23,12 @@ CONFIG_DIR=/data/adb/tricky_store
 if ! command -v safe_patch_date >/dev/null 2>&1; then
     safe_patch_date() {
         _d_y=$(date '+%Y' 2>/dev/null); _d_m=$(date '+%m' 2>/dev/null)
-        _d_m=${_d_m#0}; case "$_d_m" in ''|*[!0-9]*) _d_m=0 ;; esac
-        case "$_d_y" in ''|*[!0-9]*) _d_y=2026 ;; esac
+        case "$_d_y" in ???? ) ;; *) unset _d_y _d_m; return 1 ;; esac
+        case "$_d_m" in ?? ) ;; *) unset _d_y _d_m; return 1 ;; esac
+        _d_m=${_d_m#0}
+        if [ "$_d_y" -lt 2024 ] || [ "$_d_m" -lt 1 ] || [ "$_d_m" -gt 12 ]; then
+            unset _d_y _d_m; return 1
+        fi
         if [ "$_d_m" -le 1 ]; then _d_m=12; _d_y=$((_d_y - 1)); else _d_m=$((_d_m - 1)); fi
         printf '%04d-%02d-05\n' "$_d_y" "$_d_m"
         unset _d_y _d_m
@@ -43,9 +48,124 @@ _pif_file() {
 
 _prop() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -1 | tr -d '\r'; }
 
-# Leaf (first) PEM block of a keybox file into $1 (file), body only.
+# _fp_verified — true when the exact active fingerprint belongs to a PIF
+# curated and verified in this build. Matching the full fingerprint (not just
+# DEVICE) means newly tested builds are trusted automatically, while another
+# build reusing a codename or an unvetted import is not.
+_fp_verified() {
+    _fv_want=$(printf '%s' "$1" | tr -d '\r"')
+    [ -n "$_fv_want" ] || { unset _fv_want; return 1; }
+    for _fv_file in "$MODPATH/pifs/"*.pif.prop "$MODPATH/pif_fallback_1.prop" "$MODPATH/pif_fallback_2.prop"; do
+        [ -s "$_fv_file" ] || continue
+        _fv_have=$(sed -n 's/^FINGERPRINT=//p' "$_fv_file" 2>/dev/null | head -1 | tr -d '\r"')
+        [ "$_fv_have" = "$_fv_want" ] && { unset _fv_want _fv_file _fv_have; return 0; }
+    done
+    unset _fv_want _fv_file _fv_have
+    return 1
+}
+
+# A real patch date: YYYY-MM-DD and not pre-2020 epoch/placeholder garbage.
+_patch_valid() {
+    case "$1" in ????-??-??) ;; *) return 1 ;; esac
+    _pv_y=${1%%-*}; _pv_r=${1#*-}; _pv_m=${_pv_r%%-*}; _pv_d=${_pv_r#*-}
+    case "$_pv_y$_pv_m$_pv_d" in *[!0-9]*|'') unset _pv_y _pv_r _pv_m _pv_d; return 1 ;; esac
+    _pv_m=${_pv_m#0}; _pv_d=${_pv_d#0}
+    if [ "$_pv_y" -ge 2020 ] && [ "$_pv_m" -ge 1 ] && [ "$_pv_m" -le 12 ] \
+       && [ "$_pv_d" -ge 1 ] && [ "$_pv_d" -le 31 ]; then
+        unset _pv_y _pv_r _pv_m _pv_d; return 0
+    fi
+    unset _pv_y _pv_r _pv_m _pv_d; return 1
+}
+
+# Accept a patch if it is sane and, when safe mode is on, not newer than the
+# safe date. Empty safe date means the clock/cap is unknown: do not clamp.
+_patch_ok_value() {
+    _patch_valid "$1" || return 1
+    [ -z "$2" ] && return 0
+    [ "$(printf '%s\n%s\n' "$1" "$2" | LC_ALL=C sort | head -n1)" = "$1" ]
+}
+
+# _repair_patch_files — repair every patch field in the candidate pif files.
+# Uses the file's own sane patch value as fallback (clamped to _safe when safe
+# mode is on and known), else _safe / the rolling date. Valid native dates are
+# left untouched when safe mode is off. Returns 1 only when a file needs repair
+# and no usable fallback date exists.
+_repair_patch_files() {
+    _rpf_any=0
+    for _rpf_f in "$MODPATH/custom.pif.prop" "$MODPATH/pif.prop" \
+                  "$CONFIG_DIR/custom.pif.prop" "$CONFIG_DIR/pif.prop"; do
+        [ -s "$_rpf_f" ] || continue
+        _rpf_any=1
+        _rpf_fb=""
+        _rpf_vals=$(sed -n 's/^SECURITY_PATCH=//p; s/^[^=]*\.security_patch=//p' "$_rpf_f" 2>/dev/null)
+        for _rpf_v in $_rpf_vals; do
+            _rpf_v=$(printf '%s' "$_rpf_v" | tr -d '\r"')
+            if _patch_valid "$_rpf_v"; then
+                if [ -n "$_safe" ]; then
+                    _rpf_v=$(printf '%s\n%s\n' "$_rpf_v" "$_safe" | LC_ALL=C sort | head -n1)
+                fi
+                _rpf_fb="$_rpf_v"; break
+            fi
+        done
+        if [ -z "$_rpf_fb" ]; then
+            if [ -n "$_safe" ]; then _rpf_fb="$_safe"; else _rpf_fb=$(safe_patch_date 2>/dev/null); fi
+        fi
+        if [ -z "$_rpf_fb" ]; then
+            unset _rpf_vals _rpf_v _rpf_fb
+            return 1
+        fi
+        _rpf_tmp="$_rpf_f.asdoc.$$"
+        _rpf_seen=0; _rpf_changed=0
+        : > "$_rpf_tmp" || return 1
+        while IFS= read -r _rpf_line || [ -n "$_rpf_line" ]; do
+            case "$_rpf_line" in
+                SECURITY_PATCH=*)
+                    _rpf_seen=1
+                    _rpf_cur=${_rpf_line#*=}; _rpf_new="$_rpf_cur"
+                    if _patch_valid "$_rpf_cur"; then
+                        [ -n "$_safe" ] && _rpf_new=$(printf '%s\n%s\n' "$_rpf_cur" "$_safe" | LC_ALL=C sort | head -n1)
+                    else
+                        _rpf_new="$_rpf_fb"
+                    fi
+                    [ "$_rpf_new" = "$_rpf_cur" ] || _rpf_changed=1
+                    printf 'SECURITY_PATCH=%s\n' "$_rpf_new"
+                    ;;
+                *'.security_patch='*)
+                    _rpf_key=${_rpf_line%%=*}
+                    _rpf_cur=${_rpf_line#*=}; _rpf_new="$_rpf_cur"
+                    if _patch_valid "$_rpf_cur"; then
+                        [ -n "$_safe" ] && _rpf_new=$(printf '%s\n%s\n' "$_rpf_cur" "$_safe" | LC_ALL=C sort | head -n1)
+                    else
+                        _rpf_new="$_rpf_fb"
+                    fi
+                    [ "$_rpf_new" = "$_rpf_cur" ] || _rpf_changed=1
+                    printf '%s=%s\n' "$_rpf_key" "$_rpf_new"
+                    ;;
+                *) printf '%s\n' "$_rpf_line" ;;
+            esac
+        done < "$_rpf_f" > "$_rpf_tmp"
+        if [ "$_rpf_seen" = 0 ]; then
+            printf 'SECURITY_PATCH=%s\n' "$_rpf_fb" >> "$_rpf_tmp"
+            _rpf_changed=1
+        fi
+        if [ "$_rpf_changed" = 1 ]; then
+            mv -f "$_rpf_tmp" "$_rpf_f" 2>/dev/null || { rm -f "$_rpf_tmp"; return 1; }
+        else
+            rm -f "$_rpf_tmp"
+        fi
+        unset _rpf_tmp _rpf_seen _rpf_changed _rpf_vals _rpf_v _rpf_fb _rpf_line _rpf_cur _rpf_new _rpf_key
+    done
+    [ "$_rpf_any" = 1 ] || { unset _rpf_any _rpf_f; return 1; }
+    unset _rpf_any _rpf_f
+    return 0
+}
+
+# Leaf (first) PEM block of a keybox file, body only (stdout). Stop at the
+# first END so the XML between certificates never leaks into the base64.
 _leaf_pem() {
-    awk '/BEGIN CERTIFICATE/{n++; if(n==2) exit} n==1 && !/BEGIN|END/' "$1" 2>/dev/null
+    awk '/BEGIN CERTIFICATE/{ if (b) exit; b=1; next }
+         /END CERTIFICATE/{ if (b) exit }
+         b' "$1" 2>/dev/null
 }
 
 # UTC calendar -> epoch seconds (days-from-civil; no date -d dependency,
@@ -162,10 +282,10 @@ _kb_state() {
                     # Re-wrapped files (TAKR normalization) change the SHA
                     # but keep the chain: fall back to matching the leaf
                     # serial (stored unpadded in the index, e.g. "1").
-                    _leaf="$KB_SERIAL"
-                    while [ "${#_leaf}" -gt 1 ]; do case "$_leaf" in 0*) _leaf=${_leaf#0} ;; *) break ;; esac; done
-                    _seg=$(tr -d '\n' < "$_idx" | sed 's/"sha256_xml"/\n"sha256_xml"/g' | grep -F "\"$_leaf\"" | head -1)
-                    unset _leaf
+                    _leafser="$KB_SERIAL"
+                    while [ "${#_leafser}" -gt 1 ]; do case "$_leafser" in 0*) _leafser=${_leafser#0} ;; *) break ;; esac; done
+                    _seg=$(tr -d '\n' < "$_idx" | sed 's/"sha256_xml"/\n"sha256_xml"/g' | grep -F "\"$_leafser\"" | head -1)
+                    unset _leafser
                 fi
                 if [ -n "$_seg" ]; then
                     _st2=$(printf '%s' "$_seg" | grep -oE '"status": *"[^"]*"' | head -1 | sed 's/.*: *"//;s/"$//')
@@ -281,25 +401,15 @@ _zyg_injected() {
 
 status() {
     _pf=$(_pif_file)
-    _model=""; _device=""; _patch=""
+    _model=""; _device=""; _patch=""; _fp=""
     if [ -n "$_pf" ]; then
         _model=$(_prop "$_pf" MODEL); _device=$(_prop "$_pf" DEVICE); _patch=$(_prop "$_pf" SECURITY_PATCH)
+        _fp=$(_prop "$_pf" FINGERPRINT)
     fi
-    _safe=$(safe_patch_date)
+    _safe=""
+    as_on safe_patch 2>/dev/null && _safe=$(safe_patch_date)
     _patch_ok=0
-    case "$_patch" in ????-??-??)
-        # Reject pre-2020 epoch garbage (e.g. stale 1971-02-05 copies from
-        # the empty-patch era): lexically <= safe, but never a real patch.
-        _sane=0
-        [ "$(printf '%s\n%s\n' "2020-01-01" "$_patch" | LC_ALL=C sort | head -n1)" = "2020-01-01" ] && _sane=1
-        if [ "$_sane" = 1 ]; then
-            if as_on safe_patch 2>/dev/null; then
-                [ "$(printf '%s\n%s\n' "$_patch" "$_safe" | LC_ALL=C sort | head -n1)" = "$_patch" ] && _patch_ok=1
-            else
-                _patch_ok=1
-            fi
-        fi
-        unset _sane ;; esac
+    _patch_ok_value "$_patch" "$_safe" && _patch_ok=1
     _kb_state
     _kbname=$(st_get keybox_name 2>/dev/null); [ -n "$_kbname" ] || _kbname="keybox.xml"
     case "$_kbname" in repo_*.xml) _kbname="keybox.xml" ;; esac
@@ -330,14 +440,15 @@ status() {
     fi
     # Integrity level the discs show: 0 = below BASIC, 1 = BASIC,
     # 2 = DEVICE, 3 = STRONG (local estimate, progressive left→right).
-    # BASIC needs a recognised fingerprint AND an attestation key on disk;
-    # DEVICE additionally needs an allowlisted codename (kodiak/cubs —
-    # verified on-device; other builds stall at BASIC server-side),
-    # target coverage and a live TEE engine.
+    # BASIC needs a sane patch and an attestation key on disk. DEVICE
+    # additionally needs the exact active fingerprint to be one of the PIFs
+    # curated in pifs/ (verified STRONG on-device; checking only DEVICE would
+    # trust untested builds reusing a codename), target coverage and a live TEE.
     _level=0
     if [ "$_patch_ok" = 1 ] && [ "$KB_PRESENT" = 1 ] && [ "$KB_REVOKED" = 0 ]; then
         _level=1
-        case "$_device" in kodiak|cubs) _allowl=1 ;; *) _allowl=0 ;; esac
+        _allowl=0
+        _fp_verified "$_fp" && _allowl=1
         if [ "$_allowl" = 1 ] && [ "$_tgt" = 1 ] && [ "$_zyg" != 0 ] && [ "$_tee" = 1 ]; then _level=2; fi
         if [ "$_level" = 2 ] && [ "$KB_APPROVED" != 0 ] && [ "$_conf" = 0 ] && [ "$_expired" = 0 ]; then
             _level=3
@@ -356,7 +467,7 @@ status() {
     kv kb_expired "$_expired"
     kv zyg_injected "$_zyg"; kv tee_running "$_tee"; kv target_gms "$_tgt"
     kv conflicts "$_conf"
-    unset _pf _model _device _patch _safe _patch_ok _kbname _zyg _tee _tgt _conf _overall _level _expired
+    unset _pf _model _device _patch _fp _safe _patch_ok _kbname _zyg _tee _tgt _conf _overall _level _expired
 }
 
 _nq() { printf '"%s"' "$(printf '%s' "$1" | sed 's/["\\$`]/\\&/g')"; }
@@ -368,15 +479,20 @@ _notify() {   # $1 title, $2 body — gated by status_notify (off = silent)
 
 fix() {
     _err=""
+    _safe=""
+    _safe_on=0
+    if as_on safe_patch 2>/dev/null; then _safe_on=1; _safe=$(safe_patch_date); fi
     _pf=$(_pif_file); _patch=""; [ -n "$_pf" ] && _patch=$(_prop "$_pf" SECURITY_PATCH)
-    _safe=$(safe_patch_date)
     _patch_ok=0
-    case "$_patch" in ????-??-??)
-        [ "$(printf '%s\n%s\n' "2020-01-01" "$_patch" | LC_ALL=C sort | head -n1)" = "2020-01-01" ] && [ "$(printf '%s\n%s\n' "$_patch" "$_safe" | LC_ALL=C sort | head -n1)" = "$_patch" ] && _patch_ok=1 ;; esac
+    _patch_ok_value "$_patch" "$_safe" && _patch_ok=1
     if [ "$_patch_ok" = 0 ]; then
         if as_on custom_pif 2>/dev/null; then
-            sh "$MODPATH/sync_patch.sh" boot >/dev/null 2>&1 || _err="patch sync failed"
-            echo "doctor: clamped custom fingerprint patch"
+            if _repair_patch_files; then
+                sh "$MODPATH/sync_patch.sh" boot >/dev/null 2>&1 || _err="patch sync failed"
+                echo "doctor: repaired fingerprint patch"
+            else
+                _err="fingerprint patch repair failed"
+            fi
         else
             if sh "$MODPATH/pif_native_fetch.sh" >/dev/null 2>&1; then
                 echo "doctor: fingerprint re-fetched"
@@ -423,7 +539,7 @@ fix() {
     unset _kb_expired
     sh "$MODPATH/sync_patch.sh" boot >/dev/null 2>&1 || true
     as_killpi 2>/dev/null || true
-    unset _pf _patch _safe _patch_ok
+    unset _pf _patch _safe _safe_on _patch_ok
     _lv2=$(status 2>/dev/null | sed -n 's/^level=//p' | head -1)
     case "$_lv2" in
         3) _dots="🟢🟢🟢"; _lname="STRONG" ;;

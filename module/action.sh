@@ -298,8 +298,10 @@ if [ "$FP_OK" = 0 ]; then
         st_set fp_idx "$IDX"
 
         FB="$MODPATH/pif_fallback_${IDX}.prop"
+        # The engine already installed the enforced/complete fingerprint. Do not
+        # copy this raw fallback over $CONFIG_DIR/pif.prop: that would undo the
+        # normalized spoof flags the engine just wrote.
         if [ -s "$FB" ] && grep -q "FINGERPRINT=" "$FB" && apply_pif "$FB"; then
-            cp -f "$FB" "$CONFIG_DIR/pif.prop" 2>/dev/null
             FP_OK=1; FP_SRC="local"
         fi
     fi

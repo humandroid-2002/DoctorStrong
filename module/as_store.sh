@@ -110,12 +110,13 @@ AS_KEYS="auto_fp auto_keybox kb_source status_indicator status_notify rom_spoof_
 # the device keeps its real Settings / getprop patch date (Play Integrity reads
 # the patch through the PIF hook + the TEE attestation, both of which still
 # follow the fingerprint), and only a user who wants Build.VERSION.SECURITY_PATCH
-# rewritten to the attested date turns it on. safe_patch is on by default:
-# the month currently published by Google is the one its prints get banned for.
+# rewritten to the attested date turns it on. safe_patch is opt-in too: clamping
+# a fingerprint's patch to the previous month can disagree with its build and
+# drop STRONG, so the fingerprint's own patch is kept unless the user enables it.
 as_default() {
     case "$1" in
-        auto_fp|auto_keybox|status_indicator|rom_spoof_block|logcat_cleanup|prop_unify|denylist_gms|auto_target|safe_patch) echo 1 ;;
-        custom_keybox|custom_pif|spoof_patch_props|force_patch_props|hide_rom_markers|status_notify) echo 0 ;;
+        auto_fp|auto_keybox|status_indicator|rom_spoof_block|logcat_cleanup|prop_unify|denylist_gms|auto_target) echo 1 ;;
+        custom_keybox|custom_pif|spoof_patch_props|force_patch_props|hide_rom_markers|status_notify|safe_patch) echo 0 ;;
         interval_sec) echo 3600 ;;
         check_mode) echo both ;;
         kb_source) echo repo ;;
@@ -361,6 +362,18 @@ as_migrate() {
     # nothing reads now that the loop is told about a change instead
     rm -f "$AS_TMP/interval.stamp" "$AS_TMP/refresh.pid" \
           "$AS_TMP/ts_loop.pid" "$AS_TMP/teesim_loop.pid" 2>/dev/null
+
+    # v2.0.2: safe_patch became opt-in. Earlier installs were seeded with
+    # safe_patch=1, so reset that old default once unless the user saved an
+    # explicit pin. The marker lives in state so a later explicit opt-in is
+    # never reverted on boot.
+    if [ "$(st_get safe_patch_default_v2)" != "1" ]; then
+        if [ "$(_kv_get "$AS_CONF" safe_patch)" = "1" ] && [ -z "$(_kv_get "$AS_CONF" patch_pin)" ]; then
+            _kv_set "$AS_CONF" safe_patch 0
+        fi
+        st_set safe_patch_default_v2 1
+    fi
+
     as_seed
     unset _old _m _f _s _l
     return 0

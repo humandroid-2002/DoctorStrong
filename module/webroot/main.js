@@ -63,16 +63,18 @@
   window.addEventListener("pagehide",flushNow);
 
   var DEFAULTS={auto_fp:"1",auto_keybox:"1",status_indicator:"1",status_notify:"0",rom_spoof_block:"1",
-    spoof_patch_props:"0",custom_keybox:"0",custom_pif:"0",interval_sec:"3600",check_mode:"both",kb_source:"repo",hide_rom_markers:"0",auto_target:"1",safe_patch:"1",patch_pin:""};
+    spoof_patch_props:"0",custom_keybox:"0",custom_pif:"0",interval_sec:"3600",check_mode:"both",kb_source:"repo",hide_rom_markers:"0",auto_target:"1",safe_patch:"0",patch_pin:""};
   function conf(S,k){ return (S[k]!==undefined&&S[k]!=="")?S[k]:DEFAULTS[k]; }
+  function kbMiniLabel(S){
+    S=S||{};
+    if(conf(S,"custom_keybox")==="1") return tr("kb_lbl_custom","Custom");
+    return conf(S,"kb_source")==="evoker"?tr("kb_lbl_evoker","Evoker"):tr("kb_lbl_repo","Repo");
+  }
+  function paintKbMini(S){ var el=q(".statusbar .lab small"); if(el&&S) el.textContent=kbMiniLabel(S); }
 
   // ---- toast (mock element) ----
   var toastEl=document.getElementById("toast"),tt;
   function toast(m,ms){ if(!toastEl) return; toastEl.textContent=m; toastEl.classList.add("show"); clearTimeout(tt); tt=setTimeout(function(){ toastEl.classList.remove("show"); }, ms||1900); }
-
-  // ---- external links open through the host (am-intent) ----
-  function openExternal(url){ var safe=String(url).replace(/'/g,"'\\''"); if(typeof ksu!=="undefined"&&ksu.exec){ ksuExec("am start -a android.intent.action.VIEW -d '"+safe+"' >/dev/null 2>&1"); return true; } return false; }
-  qa("a.linkrow").forEach(function(a){ a.addEventListener("click",function(e){ if(openExternal(a.href)) e.preventDefault(); }); });
 
   // ---- one shell for the whole first paint (fired early, see __earlyReadP) ----
   function parseReadAll(r){
@@ -106,24 +108,44 @@
   }
   function applyMetaName(){
     if(!metaKeyName) return;
-    var kbEl=q(".statusbar .lab small"); if(kbEl) kbEl.textContent=metaKeyName;
     var kbRowS=q('[data-k="keybox auto check"] .s'); if(kbRowS) kbRowS.textContent=tr("kb_auto","Auto check")+" · "+metaKeyName;
   }
 
-  // ---- status card: binary verdict checks + keybox name ----
-  var RING="M24,44q-4.1,0 -7.75,-1.575 -3.65,-1.575 -6.375,-4.3 -2.725,-2.725 -4.3,-6.375Q4,28.1 4,24q0,-4.15 1.575,-7.8 1.575,-3.65 4.3,-6.35 2.725,-2.7 6.375,-4.275Q19.9,4 24,4q4.15,0 7.8,1.575 3.65,1.575 6.35,4.275 2.7,2.7 4.275,6.35Q44,19.85 44,24q0,4.1 -1.575,7.75 -1.575,3.65 -4.275,6.375t-6.35,4.3Q28.15,44 24,44Z";
-  // pass: disk with a check-shaped hole (green). fail: disk with an X-shaped hole (red).
-  var CHK='<path fill-rule="evenodd" d="M21.05,33.1 L35.2,18.95l-2.3,-2.25 -11.85,11.85 -6,-6 -2.25,2.25Z'+RING+'"/>';
-  var CROSS='<path fill-rule="evenodd" d="M28.81,16.08 L31.92,19.19 L27.11,24 L31.92,28.81 L28.81,31.92 L24,27.11 L19.19,31.92 L16.08,28.81 L20.89,24 L16.08,19.19 L19.19,16.08 L24,20.89 Z'+RING+'"/>';
+  // ---- status card: Bloom verdict, pass/fail check pills + keybox name ----
+  var PILL_OK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>';
+  var PILL_NO='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+  var CHK_LABELS=["Basic","Device","Strong"];
+  var CHK_FLAGS=[[0,0,0],[1,0,0],[1,1,0],[1,1,1]];
+  var doctorLevel=-1;
+  function setCheckPills(flags){
+    var checks=q(".statusbar .checks"); if(!checks) return;
+    flags=flags||[-1,-1,-1];
+    checks.innerHTML=CHK_LABELS.map(function(lb,i){
+      var f=(flags[i]===undefined)?-1:flags[i];
+      if(f<0) return '<span class="chk wait"><i></i>'+lb+'</span>';
+      return '<span class="chk'+(f?"":" bad")+'"><i>'+(f?PILL_OK:PILL_NO)+'</i>'+lb+'</span>';
+    }).join("");
+    checks.title=CHK_LABELS.map(function(lb,i){ var f=(flags[i]===undefined)?-1:flags[i]; return lb+": "+(f<0?"pending":(f?"pass":"fail")); }).join(" · ");
+  }
+  function setVerdict(lvl){
+    var n=parseInt(lvl,10); if(!isFinite(n)) n=-1;
+    if(n>3) n=3; if(n<0) n=-1;
+    var card=document.getElementById("statusCard")||q(".statusbar");
+    if(card) card.setAttribute("data-level",String(n));
+    var info=(n===3)?"STRONG":(n===2)?"DEVICE":(n===1)?"BASIC":(n===0)?"FAILED":"WAIT";
+    var v=document.getElementById("verdict"); if(v) v.textContent=info;
+  }
   function renderChecks(s){
     var checks=q(".statusbar .checks"); if(!checks) return;
     var VERD=["🟢","🔴","🟡","⚫","⚪"];
-    // Array.from iterates by code point, so multi-unit emoji match (filter.call
-    // over the string split each emoji into surrogate halves and never matched).
+    // Array.from iterates by code point, so multi-unit emoji match.
     var emos=Array.from(String(s||"")).filter(function(ch){ return VERD.indexOf(ch)>=0; });
-    if(!emos.length){ checks.innerHTML=""; return; } // no stamped status yet — show nothing, never fake greens
-    checks.innerHTML=emos.map(function(ch){ var pass=ch==="🟢";
-      return '<svg class="vico '+(pass?"pass":"fail")+'" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true">'+(pass?CHK:CROSS)+'</svg>'; }).join("");
+    if(doctorLevel>=0){ setCheckPills(CHK_FLAGS[doctorLevel]); setVerdict(doctorLevel); return; }
+    if(!emos.length){ setCheckPills([-1,-1,-1]); setVerdict(-1); return; }
+    var flags=emos.slice(0,3).map(function(ch){ return ch==="🟢"?1:0; });
+    while(flags.length<3) flags.push(-1);
+    setCheckPills(flags);
+    if(emos.length>=3) setVerdict(flags[0]+flags[1]+flags[2]);
   }
 
   // ---- paint everything from one state object ----
@@ -134,11 +156,14 @@
   function setHeroModel(m){ m=(m||"").trim(); if(!m) return; curModel=m;
     var mainTab=q('.tab[data-pg="pgMain"]'); if(mainTab) mainTab.dataset.sub=tr("spoofing","Spoofing")+" "+m;
     var hs=document.getElementById("heroState");
-    if(hs && mainTab && mainTab.classList.contains("on")) hs.textContent=tr("spoofing","Spoofing")+" "+m; }
+    if(hs && mainTab && mainTab.classList.contains("on")) hs.textContent=tr("spoofing","Spoofing")+" "+m;
+    var fp=document.getElementById("heroFp"); if(fp) fp.textContent=m; }
   function setToggle(dk,on){ var i=dkInput(dk); if(i) i.checked=!!on; }
   function paint(S){
     // hero: spoofed device
     setHeroModel((S.pif_model||S.model||"").trim());
+    // top bar version pill
+    var verEl=document.getElementById("verPill"); if(verEl){ var _v=(S.ver||"").trim(); verEl.textContent=_v?(/^v/i.test(_v)?_v:("v"+_v)):"v—"; }
     // status
     renderChecks(S.desc||"");
     // footer: live version + attestation engine + pif variant (no longer hardcoded).
@@ -152,7 +177,7 @@
       footEl.textContent="DoctorStrong"+(_ver?(" "+_ver):"")+" · "+_tail;
     }
     var kbn=S.keybox_name||"";
-    var kbEl=q(".statusbar .lab small"); if(kbEl && metaKeyName) kbEl.textContent=metaKeyName; var kbRowS=q('[data-k="keybox auto check"] .s'); if(kbRowS) kbRowS.textContent=tr("kb_auto","Auto check")+" · "+(metaKeyName||kbn||"keybox.xml");
+    paintKbMini(S); var kbRowS=q('[data-k="keybox auto check"] .s'); if(kbRowS) kbRowS.textContent=tr("kb_auto","Auto check")+" · "+(metaKeyName||kbn||"keybox.xml");
     // Automatic
     var pifCustom=conf(S,"custom_pif")==="1";
     setToggle("fingerprint pixel refresh", !pifCustom && conf(S,"auto_fp")==="1");
@@ -177,7 +202,7 @@
     var iv=q('[data-k="check every interval"] .val'); if(iv) iv.textContent=fmtMins(mins)+" · "+_rmShort;
     curInterval=mins; curRepairMode=_rmMode;
     qa(".kb-src").forEach(function(b){ b.classList.toggle("solid",b.dataset.src===(S.kb_source||"repo")); });
-    // Advanced: ROM + targeting
+    // ROM + auto targeting
     setToggle("block rom spoof pixelprops pihooks", conf(S,"rom_spoof_block")==="1");
     setToggle("hide rom identity version", conf(S,"hide_rom_markers")==="1");
     setToggle("auto targeting target list", conf(S,"auto_target")==="1");
@@ -195,9 +220,6 @@
     var bhInp=document.getElementById("bootHashInp"); if(bhInp&&document.activeElement!==bhInp) bhInp.value=S.boot_hash||"";
     var bhSub=document.getElementById("bootHashSub"); if(bhSub){ var _bh=(S.boot_hash||"").trim(); bhSub.textContent=_bh?(tr("boothash_man","Manual")+" · "+_bh.slice(0,12)+"…"):tr("boothash_auto","Auto (from vbmeta partition)"); }
     patchModePaint(S);
-    var prs=document.getElementById("patchRowSub");
-    if(prs){ var _pin=(S.patch_pin||"").trim(); var _mode=_pin?"pin":(conf(S,"safe_patch")==="1"?"safe":"auto");
-      prs.textContent=(_mode==="pin"?(tr("pm_pin","Pinned")+" · "+_pin):(_mode==="safe"?tr("pm_safe","Safe"):tr("v_auto","Auto"))); }
     // beta selection reflect
     var bm=(pifCustom&&S.pif_name)?String(S.pif_name).match(/^([A-Za-z0-9_]+)\.pif\.prop$/):null;
     if(bm){ qa("#betaAcc .beta").forEach(function(b){ b.classList.toggle("sel", b.dataset.c===bm[1]); }); }
@@ -278,6 +300,7 @@
     var cp=document.getElementById("ckPick"); if(cp) cp.classList.toggle("reveal",e.target.checked);
     setAutoKbDisabled(e.target.checked);
     var cd=document.getElementById("ckDel"); if(cd && !e.target.checked) cd.hidden=true;
+    if(__lastS){ __lastS.custom_keybox=e.target.checked?"1":"0"; paintKbMini(__lastS); }
     if(e.target.checked) ckRefresh(); });
   // Advanced toggles
   var rsI=dkInput("block rom spoof pixelprops pihooks");
@@ -318,13 +341,29 @@
   });
   var safeSwEl=document.getElementById("safePatchSw");
   if(safeSwEl) safeSwEl.addEventListener("change",function(e){
-    deferBg('sh '+shq(STORE)+' set safe_patch '+(e.target.checked?"1":"0")+'; sh "'+MOD+'/sync_patch.sh" boot');
+    var on=!!e.target.checked;
+    if(!on && pinInpEl) pinInpEl.value="";
+    deferBg('sh '+shq(STORE)+' set safe_patch '+(on?"1":"0")+';'+(on?'':' sh '+shq(STORE)+' set patch_pin "";')+' sh "'+MOD+'/sync_patch.sh" boot');
+    if(__lastS){ __lastS.safe_patch=on?"1":"0"; if(!on) __lastS.patch_pin=""; }
+    patchModePaint(__lastS||{safe_patch:on?"1":"0",patch_pin:""});
     toast(tr("t_applied_next","Applied on next refresh"),2200);
   });
   var pinInpEl=document.getElementById("patchPinInp");
-  if(pinInpEl){ var savePin=function(){ var raw=pinInpEl.value.trim(); if(!raw){ setting("patch_pin",""); pinInpEl.value=""; return; }
+  if(pinInpEl){ var savePin=function(){ var raw=pinInpEl.value.trim();
+      if(!raw){
+        pinInpEl.value="";
+        deferBg('sh '+shq(STORE)+' set patch_pin ""; sh "'+MOD+'/sync_patch.sh" boot');
+        if(__lastS) __lastS.patch_pin="";
+        patchModePaint(__lastS||{safe_patch:(safeSwEl&&safeSwEl.checked)?"1":"0",patch_pin:""});
+        toast(tr("t_applied_next","Applied on next refresh"),2200);
+        return;
+      }
       var n=normPatch(raw); if(n===null){ toast(tr("patch_bad","Use YYYY-MM-DD, or auto"),3500); pinInpEl.value=""; return; }
-      pinInpEl.value=n; deferBg('sh '+shq(STORE)+' set patch_pin '+shq(n)+'; sh "'+MOD+'/sync_patch.sh" boot');
+      pinInpEl.value=n;
+      deferBg('sh '+shq(STORE)+' set patch_pin '+shq(n)+'; sh '+shq(STORE)+' set safe_patch 1; sh "'+MOD+'/sync_patch.sh" boot');
+      if(safeSwEl) safeSwEl.checked=true;
+      if(__lastS){ __lastS.patch_pin=n; __lastS.safe_patch="1"; }
+      patchModePaint(__lastS||{safe_patch:"1",patch_pin:n});
       toast(tr("t_applied_next","Applied on next refresh"),2200); };
     pinInpEl.addEventListener("blur",savePin);
     pinInpEl.addEventListener("keydown",function(e){ if(e.key==="Enter") e.target.blur(); }); }
@@ -368,8 +407,15 @@
   qa(".tab").forEach(function(t){ t.addEventListener("click",function(){
     qa(".tab").forEach(function(x){ x.classList.remove("on"); }); t.classList.add("on");
     document.getElementById("pgMain").hidden=t.dataset.pg!=="pgMain"; document.getElementById("pgAdv").hidden=t.dataset.pg!=="pgAdv";
-    if(hStateEl) hStateEl.textContent=t.dataset.sub; window.scrollTo(0,0);
+    if(hStateEl) hStateEl.textContent=t.dataset.sub; window.scrollTo(0,0); syncHeroTitle();
   }); });
+  function syncHeroTitle(){
+    var hv=document.getElementById("heroTitle"); if(!hv) return;
+    var at=q('.tab[data-pg="pgAdv"]'), adv=!!(at&&at.classList.contains("on"));
+    var hh=q(".hero-head"); if(hh) hh.classList.toggle("compact",!adv);
+    if(adv){ hv.hidden=false; hv.textContent=tr("tab_adv","Advanced"); }
+    else { hv.hidden=true; hv.textContent=""; }
+  }
 
   // ================= Stage 2: fingerprints, target apps, pickers =================
   var curInterval=60;
@@ -395,7 +441,7 @@
   if(ckDel) ckDel.addEventListener("click",function(e){ e.stopPropagation();
     deferBg("rm -f "+shq(KEYBOX)+"; sh "+shq(STORE)+" state-del keybox_name");
     var h=q('#ckPick .txt .h'), s=q('#ckPick .txt .s'); if(h) h.textContent=tr("ck_pick","Select keybox file"); if(s) s.textContent=tr("ck_none","No file selected");
-    ckDel.hidden=true; toast(tr("t_kb_deleted","Keybox deleted"),3000);
+    ckDel.hidden=true; if(__lastS){ __lastS.kb="0|"; __lastS.keybox_name=""; paintKbMini(__lastS); } toast(tr("t_kb_deleted","Keybox deleted"),3000);
   });
   // trash: drop the imported / beta fingerprint -> back to automatic
   if(impDel) impDel.addEventListener("click",function(e){ e.stopPropagation();
@@ -435,14 +481,16 @@
   // props (pifs/) shipped in the module — no network fetch. It falls back to the
   // embedded BETA_MODELS set below (kept in sync with pifs/) when the local list
   // is empty. Picking one imports it as a custom pif.
-  var BETA_MODELS={cubs:"Pixel 11",kodiak:"Pixel 11 Pro XL"};
+  var BETA_MODELS={bluejay:"Pixel 6a",cubs:"Pixel 11",felix:"Pixel Fold",grizzly:"Pixel 11 Pro",kodiak:"Pixel 11 Pro XL",tangorpro:"Pixel Tablet"};
+  var betaModels={};
   var betaHead=document.getElementById("betaHead"),betaAcc=document.getElementById("betaAcc");
   var betaBusy=false, betaLoaded=false;
   function betaCurCode(){ var pn=(__lastS&&__lastS.pif_name)||""; var m=pn.match(/^([A-Za-z0-9_]+)\.pif\.prop$/); return m?m[1]:""; }
-  function betaRow(code){ var m=BETA_MODELS[code]||code, sel=betaCurCode()===code;
+  function betaName(code){ return betaModels[code]||BETA_MODELS[code]||code; }
+  function betaRow(code){ var m=betaName(code), sel=betaCurCode()===code;
     return '<div class="beta'+(sel?" sel":"")+'" data-c="'+esc(code)+'"><div class="bn"><div class="m">'+esc(m)+'</div><div class="c">'+esc(code)+(betaMeta[code]?' · '+esc(betaMeta[code]):'')+'</div></div><span class="ck">'+CHK2+'</span></div>'; }
   function betaRender(codes){ if(!betaAcc) return; var qy=""; var bs=document.getElementById("betaSearch"); if(bs) qy=bs.value.trim().toLowerCase();
-    var blist=codes.filter(function(c){ if(!qy) return true; var hay=(c+" "+(BETA_MODELS[c]||"")+" "+(betaMeta[c]||"")).toLowerCase(); return hay.indexOf(qy)>=0; });
+    var blist=codes.filter(function(c){ if(!qy) return true; var hay=(c+" "+betaName(c)+" "+(betaMeta[c]||"")).toLowerCase(); return hay.indexOf(qy)>=0; });
     betaAcc.innerHTML=blist.length?blist.map(betaRow).join(""):'<div class="beta-loading">'+esc(tr("beta_none","No fingerprints match"))+'</div>';
     if(betaHead&&betaHead.classList.contains("open")) betaAcc.style.maxHeight=betaAcc.scrollHeight+"px"; }
   var betaLiveCodes=null, betaFetchP=null, betaMeta={};
@@ -450,11 +498,17 @@
     if(betaFetchP) return betaFetchP;
     betaFetchP=ksuExec("sh "+shq(MOD+"/beta_pif.sh")+" list").then(function(r){
       var codes=(r.stdout||"").split("\n").map(function(s){ return s.trim(); }).filter(function(c){ return /^[A-Za-z0-9_]+$/.test(c); });
-      if(codes.length) codes.sort(function(a,b){ return (BETA_MODELS[a]||a).localeCompare(BETA_MODELS[b]||b); });
-      else codes=Object.keys(BETA_MODELS).sort(function(a,b){ return (BETA_MODELS[a]||a).localeCompare(BETA_MODELS[b]||b); });
-      betaLiveCodes=codes;
-      return ksuExec("sh "+shq(MOD+"/beta_pif.sh")+" meta").then(function(rm){ (rm.stdout||"").split("\n").forEach(function(l){ var p=l.trim().split(/\s+/); if(p.length>=3) betaMeta[p[0]]=p[1]+" · SDK "+p[2]; }); return codes; });
-    });
+      return ksuExec("sh "+shq(MOD+"/beta_pif.sh")+" meta").then(function(rm){
+        (rm.stdout||"").split("\n").forEach(function(l){ l=l.replace(/\r$/,""); if(!l.trim()) return;
+          var p=l.split("\t");
+          if(p.length>=4){ betaModels[p[0]]=p[1]||BETA_MODELS[p[0]]||p[0]; betaMeta[p[0]]=(p[2]||"?")+" · SDK "+(p[3]||"?"); }
+          else { var w=l.trim().split(/\s+/); if(w.length>=3) betaMeta[w[0]]=w[1]+" · SDK "+w[2]; }
+        });
+        if(!codes.length) codes=Object.keys(BETA_MODELS);
+        codes.sort(function(a,b){ return betaName(a).localeCompare(betaName(b)); });
+        return codes;
+      });
+    }).then(function(codes){ betaLiveCodes=codes; return codes; });
     return betaFetchP;
   }
   function betaLoad(){ if(betaLoaded) return; betaLoaded=true;
@@ -475,7 +529,7 @@
       // import_pif.sh flips auto_fp/custom_pif itself (single writer — a
       // debounced JS write here races it and can corrupt the config pair).
       var fp=dkInput("fingerprint pixel refresh"); if(fp) fp.checked=false;
-      var label=BETA_MODELS[code]||code; setHeroModel(label);
+      var label=betaName(code); setHeroModel(label);
       if(impDel) impDel.hidden=false; setImpRowSel(label,code+".pif.prop");
       // Download + install in the background, with honest Applying -> Applied/Failed
       // feedback (applyPif). Beta pulls over the network, so allow ~60s (50 polls)
@@ -617,7 +671,7 @@
     ksuExec("cp -f "+shq(KEYBOX)+" "+shq(KEYBOX+".bak")+" 2>/dev/null; cp -f "+shq(srcPath)+" "+shq(KEYBOX)+" && chmod 600 "+shq(KEYBOX)+" && sh "+shq(STORE)+" set custom_keybox 1 && sh "+shq(STORE)+" state-set keybox_name "+shq(dispName)).then(function(r){
       if(r.errno===0){ deferBg('. "'+MOD+'/attest.sh" 2>/dev/null; command -v teesim_gen_config >/dev/null 2>&1 && teesim_gen_config');
         var h=q('#ckPick .txt .h'),s=q('#ckPick .txt .s'); if(h)h.textContent=String(dispName).replace(/\.xml$/i,""); if(s)s.textContent=tr("ck_selk","Selected keybox");
-        if(ckDel)ckDel.hidden=false; var sw=document.getElementById("ckSw"); if(sw)sw.checked=true; var cp=document.getElementById("ckPick"); if(cp)cp.classList.add("reveal"); setAutoKbDisabled(true); ckRefresh(); fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); closeM(kblibModal); toast(tr("t_kb_selected","Keybox selected:")+" "+dispName,3000); }
+        if(ckDel)ckDel.hidden=false; var sw=document.getElementById("ckSw"); if(sw)sw.checked=true; var cp=document.getElementById("ckPick"); if(cp)cp.classList.add("reveal"); setAutoKbDisabled(true); if(__lastS){ __lastS.custom_keybox="1"; __lastS.kb="1|"; __lastS.keybox_name=String(dispName); paintKbMini(__lastS); } ckRefresh(); fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); closeM(kblibModal); toast(tr("t_kb_selected","Keybox selected:")+" "+dispName,3000); }
       else toast(tr("kb_lib_fail","Apply failed"),3000);
     });
   }
@@ -651,7 +705,7 @@
     var it=e.target&&e.target.closest?e.target.closest(".appitem"):null; if(!it) return; var v=it.getAttribute("data-v");
     if(v==="__repo"){ closeM(kblibModal); openKbRepo(); return; }
     if(v==="__auto"){ deferBg('sh '+shq(STORE)+' set custom_keybox 0; sh '+shq(STORE)+' state-del keybox_name; rm -f '+shq(KEYBOX)+'; sh "'+MOD+'/keybox_fetch.sh" >/dev/null 2>&1; . "'+MOD+'/attest.sh" 2>/dev/null; command -v teesim_gen_config >/dev/null 2>&1 && teesim_gen_config');
-      var sw=document.getElementById("ckSw"); if(sw)sw.checked=false; var cp=document.getElementById("ckPick"); if(cp)cp.classList.remove("reveal"); setAutoKbDisabled(false); if(ckDel)ckDel.hidden=true; closeM(kblibModal); ckRefresh(); setTimeout(function(){ fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); },8000); toast(tr("t_back_kb","Back to automatic keybox"),3000); return; }
+      var sw=document.getElementById("ckSw"); if(sw)sw.checked=false; var cp=document.getElementById("ckPick"); if(cp)cp.classList.remove("reveal"); setAutoKbDisabled(false); if(ckDel)ckDel.hidden=true; if(__lastS){ __lastS.custom_keybox="0"; __lastS.kb="0|"; __lastS.keybox_name=""; paintKbMini(__lastS); } closeM(kblibModal); ckRefresh(); setTimeout(function(){ fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); },8000); toast(tr("t_back_kb","Back to automatic keybox"),3000); return; }
     if(v==="keybox.xml") return;
     kbLibActivate(CFG+"/"+v, v==="keybox.xml.bak"?"backup":v);
   });
@@ -746,21 +800,33 @@
   var bootHashClearBtn=document.getElementById("bootHashClear"); if(bootHashClearBtn) bootHashClearBtn.addEventListener("click",function(){ bootHashSave(""); closeM(bootHashModal); });
 
   // ---- security patch modal (kept) ----
-  function patchModePaint(S){ var _pin=(S.patch_pin||"").trim(); var _m=_pin?"pin":(conf(S,"safe_patch")==="1"?"safe":"auto");
-    qa(".patch-mode").forEach(function(b){ b.classList.toggle("solid",b.dataset.pm===_m); }); }
+  function patchModePaint(S){
+    S=S||{};
+    var _safeOn=conf(S,"safe_patch")==="1";
+    var _pin=(conf(S,"patch_pin")||"").trim();
+    var _m=_safeOn?(_pin?"pin":"safe"):"auto";
+    qa(".patch-mode").forEach(function(b){ b.classList.toggle("solid",b.dataset.pm===_m); });
+    var prs=document.getElementById("patchRowSub");
+    if(prs) prs.textContent=(_m==="pin"?(tr("pm_pin","Pinned")+" · "+_pin):(_m==="safe"?tr("pm_safe","Safe"):tr("v_auto","Auto")));
+  }
   var patchClose=document.getElementById("patchClose"); if(patchClose) patchClose.addEventListener("click",function(){ closeM(patchModal); });
   var patchDone=document.getElementById("patchDone"); if(patchDone) patchDone.addEventListener("click",function(){ closeM(patchModal); });
   var patchRowEl=document.getElementById("patchRow"); if(patchRowEl) patchRowEl.addEventListener("click",function(){ openM(patchModal); });
   var patchModesEl=document.getElementById("patchModes");
   if(patchModesEl) patchModesEl.addEventListener("click",function(e){ var b=e.target&&e.target.closest?e.target.closest("[data-pm]"):null; if(!b) return; var m=b.dataset.pm;
     var _pinEl=document.getElementById("patchPinInp"), _safeEl=document.getElementById("safePatchSw");
-    qa(".patch-mode").forEach(function(x){ x.classList.toggle("solid",x===b); });
-    if(m==="auto"){ deferBg('sh '+shq(STORE)+' set safe_patch 0; sh '+shq(STORE)+' set patch_pin ""; sh '+shq(STORE)+' set patch_all ""; sh '+shq(STORE)+' set patch_system ""; sh '+shq(STORE)+' set patch_vendor ""; sh '+shq(STORE)+' set patch_boot ""; sh "'+MOD+'/sync_patch.sh" boot'); if(_safeEl)_safeEl.checked=false; if(_pinEl)_pinEl.value=""; var _aEl=document.getElementById("patchAllInp"); if(_aEl)_aEl.value=""; qa('#patchModal .inp').forEach(function(i){ i.value=AUTO_STR; }); }
-    else if(m==="off"){ deferBg('sh '+shq(STORE)+' set safe_patch 0; sh '+shq(STORE)+' set patch_pin ""; sh '+shq(STORE)+' set patch_all ""; sh '+shq(STORE)+' set patch_system ""; sh '+shq(STORE)+' set patch_vendor ""; sh '+shq(STORE)+' set patch_boot ""; sh '+shq(STORE)+' set spoof_patch_props 0; sh "'+MOD+'/sync_patch.sh" boot'); if(_safeEl)_safeEl.checked=false; if(_pinEl)_pinEl.value=""; var _aEl2=document.getElementById("patchAllInp"); if(_aEl2)_aEl2.value=""; qa('#patchModal .inp').forEach(function(i){ i.value=AUTO_STR; }); if(typeof sppToggle!=="undefined"&&sppToggle) sppToggle.checked=false; }
-    else if(m==="safe"){ deferBg('sh '+shq(STORE)+' set safe_patch 1; sh '+shq(STORE)+' set patch_pin ""; sh "'+MOD+'/sync_patch.sh" boot'); if(_safeEl)_safeEl.checked=true; if(_pinEl)_pinEl.value=""; }
-    else { var _allEl=document.getElementById("patchAllInp"); var raw=((_pinEl?_pinEl.value:"")||(_allEl?_allEl.value:"")||"").trim(); var n=normPatch(raw);
-      if(!n){ toast(tr("patch_bad","Use YYYY-MM-DD, or auto"),3500); return; }
-      deferBg('sh '+shq(STORE)+' set safe_patch 1; sh '+shq(STORE)+' set patch_pin '+shq(n)+'; sh "'+MOD+'/sync_patch.sh" boot'); if(_safeEl)_safeEl.checked=true; if(_pinEl)_pinEl.value=n; }
+    var _o=__lastS||{}, _n="";
+    if(m==="auto"){ deferBg('sh '+shq(STORE)+' set safe_patch 0; sh '+shq(STORE)+' set patch_pin ""; sh '+shq(STORE)+' set patch_all ""; sh '+shq(STORE)+' set patch_system ""; sh '+shq(STORE)+' set patch_vendor ""; sh '+shq(STORE)+' set patch_boot ""; sh "'+MOD+'/sync_patch.sh" boot'); if(_safeEl)_safeEl.checked=false; if(_pinEl)_pinEl.value=""; var _aEl=document.getElementById("patchAllInp"); if(_aEl)_aEl.value=""; qa('#patchModal .inp').forEach(function(i){ i.value=AUTO_STR; });
+      _o.safe_patch="0"; _o.patch_pin=""; _o.patch_all=""; _o.patch_system=""; _o.patch_vendor=""; _o.patch_boot=""; }
+    else if(m==="off"){ deferBg('sh '+shq(STORE)+' set safe_patch 0; sh '+shq(STORE)+' set patch_pin ""; sh '+shq(STORE)+' set patch_all ""; sh '+shq(STORE)+' set patch_system ""; sh '+shq(STORE)+' set patch_vendor ""; sh '+shq(STORE)+' set patch_boot ""; sh '+shq(STORE)+' set spoof_patch_props 0; sh "'+MOD+'/sync_patch.sh" boot'); if(_safeEl)_safeEl.checked=false; if(_pinEl)_pinEl.value=""; var _aEl2=document.getElementById("patchAllInp"); if(_aEl2)_aEl2.value=""; qa('#patchModal .inp').forEach(function(i){ i.value=AUTO_STR; }); if(typeof sppToggle!=="undefined"&&sppToggle) sppToggle.checked=false;
+      _o.safe_patch="0"; _o.patch_pin=""; _o.patch_all=""; _o.patch_system=""; _o.patch_vendor=""; _o.patch_boot=""; _o.spoof_patch_props="0"; }
+    else if(m==="safe"){ deferBg('sh '+shq(STORE)+' set safe_patch 1; sh '+shq(STORE)+' set patch_pin ""; sh "'+MOD+'/sync_patch.sh" boot'); if(_safeEl)_safeEl.checked=true; if(_pinEl)_pinEl.value="";
+      _o.safe_patch="1"; _o.patch_pin=""; }
+    else { var _allEl=document.getElementById("patchAllInp"); var raw=((_pinEl?_pinEl.value:"")||(_allEl?_allEl.value:"")||"").trim(); _n=normPatch(raw);
+      if(!_n){ toast(tr("patch_bad","Use YYYY-MM-DD, or auto"),3500); return; }
+      deferBg('sh '+shq(STORE)+' set safe_patch 1; sh '+shq(STORE)+' set patch_pin '+shq(_n)+'; sh "'+MOD+'/sync_patch.sh" boot'); if(_safeEl)_safeEl.checked=true; if(_pinEl)_pinEl.value=_n;
+      _o.safe_patch="1"; _o.patch_pin=_n; }
+    patchModePaint(_o);
     toast(tr("t_applied_next","Applied on next refresh"),2200); });
   var patchAllBtn=document.getElementById("patchAllBtn");
   if(patchAllBtn) patchAllBtn.addEventListener("click",function(){ var el=document.getElementById("patchAllInp"); var raw=(el.value||"").trim(); var n=raw?normPatch(raw):"";
@@ -894,13 +960,20 @@
       }
       ksuExec("mkdir -p "+shq(CFG)+" && cp -f "+shq(KEYBOX)+" "+shq(KEYBOX+".bak")+" 2>/dev/null; cp -f "+shq(path)+" "+shq(KEYBOX)+" && chmod 600 "+shq(KEYBOX)+" && sh "+shq(STORE)+" state-set keybox_name "+shq(name)).then(function(){ closeM(fmModal);
         var h=q('#ckPick .txt .h'), s=q('#ckPick .txt .s'); if(h) h.textContent=name.replace(/\.xml$/i,""); if(s) s.textContent=tr("ck_selk","Selected keybox");
-        if(ckDel) ckDel.hidden=false; ckRefresh(); fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); toast(tr("t_kb_selected","Keybox selected:")+" "+name,3000); });
+        if(ckDel) ckDel.hidden=false; if(__lastS){ __lastS.custom_keybox="1"; __lastS.kb="1|"; __lastS.keybox_name=name; paintKbMini(__lastS); } ckRefresh(); fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); toast(tr("t_kb_selected","Keybox selected:")+" "+name,3000); });
     });
   }
   function ckRefresh(){ ksuExec("if [ -s "+shq(KEYBOX)+" ]; then echo \"$(wc -c < "+shq(KEYBOX)+")|$(sed -n 's/^keybox_name=//p' "+shq(AS+"/state")+" 2>/dev/null | head -1)\"; else echo '0|'; fi").then(function(r){ var parts=(r.stdout||"0|").trim().split("|"); var bytes=parseInt(parts[0],10)||0; var nm=parts[1]||""; var s=q('#ckPick .txt .s'),h=q('#ckPick .txt .h'); if(bytes>0&&h&&s){ h.textContent=(nm||"keybox.xml").replace(/\.xml$/i,""); s.textContent=tr("ck_selk","Selected keybox"); } if(bytes>0&&ckDel) ckDel.hidden=false; }); }
 
   // custom-keybox file pick (Keybox card row)
   var ckPickRow=document.getElementById("ckPick"); if(ckPickRow) ckPickRow.addEventListener("click",function(){ openKblib(); });
+  function miniTap(el,fn){ if(!el) return; el.addEventListener("click",fn); el.addEventListener("keydown",function(e){ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); fn(); } }); }
+  miniTap(document.getElementById("miniKb"),function(){ openKblib(); });
+  miniTap(document.getElementById("miniFp"),function(){
+    var at=q('.tab[data-pg="pgAdv"]'); if(at&&!at.classList.contains("on")) at.click();
+    if(betaHead&&!betaHead.classList.contains("open")) betaHead.click();
+    setTimeout(function(){ if(betaHead&&betaHead.scrollIntoView) betaHead.scrollIntoView({behavior:"smooth",block:"start"}); },80);
+  });
 
   // import fingerprint (Advanced)
   var importRow=dkRow("import fingerprint pif json prop"); if(importRow) importRow.addEventListener("click",function(){ fmOpen("pif"); });
@@ -935,6 +1008,24 @@
     ko:{t_kb_deleted:"keybox 삭제됨",fm_s_name:"이름",fm_s_date:"날짜",fm_s_size:"크기",fm_s_type:"유형",fm_all:"모든 파일",u_min:"분",u_h:"시간",v_auto:"자동",spoofing:"위장 중",kb_auto:"자동 확인",t_applied:"적용됨 ✅",t_applying:"적용 중",t_back_kb:"자동 keybox로 되돌림",t_back_fp:"자동 지문으로 되돌림",t_applied_next:"다음 새로고침에 적용됨",t_log_timeout:"로그 수집 시간 초과",t_kb_imported:"keybox 가져옴:",t_kb_selected:"keybox 선택됨:",ck_selk:"선택된 keybox",t_no_apps:"앱 없음",fm_sel_fp:"지문 선택",fm_sel_kb:"keybox 선택",wv_run:"실행",wv_running:"실행 중…",wv_tap_again:"다시 탭",wv_perm:"영구적이며 되돌릴 수 없습니다. 확인하려면 다시 탭하세요.",wv_installed:"L1 keybox 설치됨. 적용하려면 Netflix를 재설치하세요.",wv_failed:"실패, 로그 확인",wv_ok:"Widevine L1 keybox 설치됨",wv_fail_toast:"Widevine 수정 실패",wv_unsup:"이 기기에서 지원되지 않음",wv_unsup2:"KmInstallKeybox 없음, 이 기기는 지원되지 않음",sec_auto:"자동",sec_set:"설정",sec_comm:"커뮤니티 및 지원",sec_fpsrc:"지문 소스",sec_media:"미디어",sec_target:"대상 지정",wv_t:"Widevine L1 수정",wv_s:"Qualcomm 전용 · 탭하여 L1 복원",at_t:"자동 대상 지정",at_s:"새로 설치된 앱을 대상 목록에 자동 추가",iv_title:"확인 간격",iv_desc:"DoctorStrong이 keybox와 지문을 다시 확인하는 주기.",iv_min:"분",done:"완료",cfg_mode:"증명 모드",cfg_auto_s:"keystore가 결정하도록",cfg_gen_s:"전체 인증서 체인 구성",cfg_hack_s:"리프 인증서만 패치",cfg_default:"기본값",kbp_sel:"선택",add:"추가",pkg_desc:"목록에 없는 패키지를 앱 ID로 추가합니다.",fm_title:"파일 선택",beta_t:"베타 지문",beta_s:"cubs · kodiak · verified STRONG",patch_fill:"지문에서 채우기",patch_desc:"증명된 패치는 지문을 따릅니다. 앱이 필요할 때만 파티션을 재정의하세요.",spp_s2:"증명을 지문에 맞추기",tgt_s:"앱, 모드, keybox 및 패치",logs_s:"진단 번들 저장",comm_s1:"Telegram 채널 · keybox 및 업데이트",comm_s2:"Telegram · 소식 및 지원",coffee_t:"커피 한 잔 사주기",coffee_s:"개발 지원",lang_title:"언어",auto:"자동 업데이트",fp_t:"지문",fp_s:"매시간 Pixel Canary에서 새로고침",kb_t:"Keybox",kb_s:"매시간 확인, 새 것일 때만 기록",status:"Keybox 상태",ind_t:"상태 표시",ind_s:"설명에 상태 접두사 표시",rs_t:"ROM 스푸핑 차단",rs_s:"PixelProps / pihooks 비활성화",int_t:"확인 간격",donate:"후원",ckbx:"사용자 keybox",ck_t:"사용자 keybox",ck_s:"내 keybox 사용, 자동 내려받기 끔",ck_pick:"keybox 파일 선택",ck_none:"선택된 파일 없음",ck_have:"keybox.xml",ck_bad:"유효한 keybox가 아님",ck_sel:"선택된 keybox:",fm_new:"최신순",fm_old:"오래된순",fm_empty:"빈 폴더",fm_cancel:"취소",pak:"대상 앱",pak_t:"대상 앱",pak_s:"앱, 모드, keybox 선택",pak_search:"앱 검색",pak_default:"기본 keybox",pak_import:"keybox 파일 가져오기…",pak_mode:"모드",pak_auto:"자동",pak_auto_s:"DoctorStrong에 맡기기",pak_gen:"생성",pak_gen_s:"인증서 체인 전체 생성 (!)",pak_hack:"Hack",pak_hack_s:"리프 인증서 변조 (?)",pak_keybox:"Keybox",pak_apply:"적용",pak_ok:"확인",logs:"로그 수집",logs_run:"수집 중…",logs_done:"저장됨:",logs_fail:"실패, 루트 셸에서 실행하세요",logs_slow:"실행 중, /sdcard 확인",tab_main:"설정",tab_adv:"고급",adv:"고급",spoofvars:"spoof 변수",pak_menu:"메뉴",pak_selall:"전체 선택",pak_unnec:"불필요한 항목 해제",pak_add_dlg:"패키지 추가",pak_add_ph2:"패키지.이름",pak_selall_done:"모든 앱을 선택했습니다",pak_unnec_done:"불필요한 앱을 해제했습니다",adv_note:"예외적인 경우를 위한 설정입니다. 앱이 요구하지 않는 한 기본값으로 두세요, STRONG을 통과시키는 것이 기본값입니다.",theme:"테마",th_sys:"시스템",th_light:"밝게",th_dark:"어둡게",ind_fetch:"상태 가져오는 중…",ind_ok:"상태 표시를 복원했습니다",ind_fail:"상태를 가져오지 못했습니다, 연결이 없나요? 매시간 확인이 다시 채웁니다",spf_t:"시스템 props 스푸핑",spf_s:"지갑/은행 앱이 실패하면 끄세요",imp_t:"지문 가져오기",imp_s:"pif.json 또는 pif.prop 파일 불러오기",hrm_t:"ROM 정체 숨기기",hrm_s:"ROM 버전과 고속 충전 스위치도 숨깁니다",spp_t:"보안 패치 스푸핑",spp_s:"시스템 패치 날짜를 인증된 값과 같게 유지, 끄면 재부팅 후 실제 날짜가 보입니다",applied:"적용됨, Play Integrity 재시작 중",imp_run:"가져오는 중…",imp_ok:"지문을 가져왔습니다",imp_bad:"가져오기 실패",imp_none:"pif.json / pif.prop 파일이 아닙니다",pak_add:"패키지 추가",pak_add_ph:"com.example.app",pak_add_bad:"올바른 패키지 이름을 입력하세요",rst:"초기화",rst_t:"기본값으로 되돌리기",rst_s:"여기의 모든 설정을 되돌리고 Action을 다시 실행",rst_dlg:"기본값으로 되돌릴까요?",rst_body:"모든 스위치, spoof 변수, 확인 간격, 사용자 패키지가 설치 초기값으로 돌아가고, 내려받은 fingerprint가 가져온 것을 대체합니다. keybox와 앱별 keybox 지정은 유지됩니다. 이후 Action이 다시 실행됩니다.",rst_ok:"초기화",rst_done:"기본값 복원됨, Action 실행 중",rst_fail:"초기화 실패, root 셸에서 reset_defaults.sh를 실행하세요"},
     hi:{t_kb_deleted:"keybox हटाया गया",fm_s_name:"नाम",fm_s_date:"तिथि",fm_s_size:"आकार",fm_s_type:"प्रकार",fm_all:"सभी फ़ाइलें",u_min:"मि",u_h:"घं",v_auto:"स्वतः",spoofing:"स्पूफ़िंग",kb_auto:"स्वतः जाँच",t_applied:"लागू हुआ ✅",t_applying:"लागू हो रहा",t_back_kb:"स्वचालित keybox पर वापस",t_back_fp:"स्वचालित fingerprint पर वापस",t_applied_next:"अगली रिफ़्रेश पर लागू",t_log_timeout:"लॉग संग्रह का समय समाप्त",t_kb_imported:"keybox आयात हुआ:",t_kb_selected:"keybox चुना गया:",ck_selk:"चुना गया keybox",t_no_apps:"कोई ऐप नहीं",fm_sel_fp:"fingerprint चुनें",fm_sel_kb:"keybox चुनें",wv_run:"चलाएँ",wv_running:"चल रहा…",wv_tap_again:"फिर टैप करें",wv_perm:"स्थायी है और वापस नहीं लिया जा सकता। पुष्टि के लिए फिर टैप करें।",wv_installed:"L1 keybox इंस्टॉल हुआ। लागू करने के लिए Netflix फिर इंस्टॉल करें।",wv_failed:"विफल, लॉग देखें",wv_ok:"Widevine L1 keybox इंस्टॉल हुआ",wv_fail_toast:"Widevine सुधार विफल",wv_unsup:"इस डिवाइस पर समर्थित नहीं",wv_unsup2:"KmInstallKeybox मौजूद नहीं, यह डिवाइस समर्थित नहीं",sec_auto:"स्वचालित",sec_set:"सेटिंग्स",sec_comm:"समुदाय और सहायता",sec_fpsrc:"फिंगरप्रिंट स्रोत",sec_media:"मीडिया",sec_target:"लक्ष्यीकरण",wv_t:"Widevine L1 सुधार",wv_s:"केवल Qualcomm · L1 बहाल करने के लिए टैप करें",at_t:"स्वतः लक्ष्यीकरण",at_s:"नई इंस्टॉल ऐप्स को लक्ष्य सूची में स्वतः जोड़ें",iv_title:"जाँच अंतराल",iv_desc:"DoctorStrong keybox और fingerprint को कितनी बार दोबारा जाँचता है।",iv_min:"मिनट",done:"हो गया",cfg_mode:"अटेस्टेशन मोड",cfg_auto_s:"keystore को तय करने दें",cfg_gen_s:"पूरी सर्टिफ़िकेट चेन बनाएँ",cfg_hack_s:"केवल लीफ़ सर्टिफ़िकेट पैच करें",cfg_default:"डिफ़ॉल्ट",kbp_sel:"चुनें",add:"जोड़ें",pkg_desc:"सूची में न होने वाला पैकेज उसकी ऐप आईडी से जोड़ें।",fm_title:"फ़ाइल चुनें",beta_t:"बीटा फिंगरप्रिंट",beta_s:"cubs · kodiak · verified STRONG",patch_fill:"fingerprint से भरें",patch_desc:"अटेस्टेड पैच fingerprint का अनुसरण करता है। किसी ऐप को ज़रूरत हो तभी किसी पार्टिशन को ओवरराइड करें।",spp_s2:"अटेस्टेशन को fingerprint से मिलाएँ",tgt_s:"ऐप्स, मोड, keybox और पैच",logs_s:"डायग्नॉस्टिक बंडल सहेजें",comm_s1:"Telegram चैनल · keybox और अपडेट",comm_s2:"Telegram · समाचार और सहायता",coffee_t:"मुझे एक कॉफ़ी पिलाएँ",coffee_s:"विकास का समर्थन करें",lang_title:"भाषा",auto:"स्वतः अपडेट",fp_t:"फिंगरप्रिंट",fp_s:"हर घंटे Pixel Canary से ताज़ा",kb_t:"Keybox",kb_s:"हर घंटे जाँच, नया होने पर ही लिखें",status:"Keybox स्थिति",ind_t:"स्थिति संकेतक",ind_s:"विवरण में स्थिति उपसर्ग दिखाएं",rs_t:"ROM स्पूफ ब्लॉक करें",rs_s:"PixelProps / pihooks बंद करें",int_t:"हर बार जाँच",donate:"दान",ckbx:"अपना keybox",ck_t:"अपना keybox",ck_s:"अपना keybox इस्तेमाल करें, ऑटो-डाउनलोड बंद",ck_pick:"keybox फ़ाइल चुनें",ck_none:"कोई फ़ाइल नहीं चुनी",ck_have:"keybox.xml",ck_bad:"यह वैध keybox नहीं है",ck_sel:"चुना गया keybox:",fm_new:"नए पहले",fm_old:"पुराने पहले",fm_empty:"खाली फ़ोल्डर",fm_cancel:"रद्द करें",pak:"लक्ष्य ऐप्स",pak_t:"लक्ष्य ऐप्स",pak_s:"ऐप, मोड और keybox चुनें",pak_search:"ऐप खोजें",pak_default:"डिफ़ॉल्ट keybox",pak_import:"keybox फ़ाइल आयात करें…",pak_mode:"मोड",pak_auto:"ऑटो",pak_auto_s:"DoctorStrong को तय करने दें",pak_gen:"जनरेट",pak_gen_s:"पूरी सर्टिफ़िकेट चेन बनाएँ (!)",pak_hack:"Hack",pak_hack_s:"लीफ़ सर्टिफ़िकेट बदलें (?)",pak_keybox:"Keybox",pak_apply:"लागू करें",pak_ok:"ठीक है",logs:"लॉग एकत्र करें",logs_run:"एकत्र हो रहा…",logs_done:"सहेजा गया:",logs_fail:"विफल, रूट शेल से चलाएँ",logs_slow:"अभी भी चल रहा, /sdcard देखें",tab_main:"कॉन्फ़िगरेशन",tab_adv:"उन्नत",adv:"उन्नत",spoofvars:"spoof वेरिएबल",pak_menu:"मेन्यू",pak_selall:"सभी चुनें",pak_unnec:"अनावश्यक हटाएँ",pak_add_dlg:"पैकेज जोड़ें",pak_add_ph2:"पैकेज.नाम",pak_selall_done:"सभी ऐप चुने गए",pak_unnec_done:"अनावश्यक ऐप हटाए गए",adv_note:"ये विशेष स्थितियों के लिए हैं। जब तक कोई ऐप न कहे, डिफ़ॉल्ट ही रहने दें, STRONG डिफ़ॉल्ट मानों से ही पास होता है।",theme:"थीम",th_sys:"सिस्टम",th_light:"हल्का",th_dark:"गहरा",ind_fetch:"स्थिति ली जा रही…",ind_ok:"स्थिति संकेतक वापस आ गया",ind_fail:"स्थिति नहीं मिली, कनेक्शन नहीं? हर घंटे की जाँच इसे वापस जोड़ देगी",spf_t:"सिस्टम props स्पूफ़ करें",spf_s:"वॉलेट/बैंक ऐप फेल हो तो बंद करें",imp_t:"फिंगरप्रिंट आयात करें",imp_s:"pif.json या pif.prop फ़ाइल लोड करें",hrm_t:"ROM पहचान छिपाएँ",hrm_s:"ROM संस्करण और फ़ास्ट-चार्ज स्विच भी छिपाता है",spp_t:"सुरक्षा पैच स्पूफ़ करें",spp_s:"सिस्टम पैच तिथि को अटेस्टेड तिथि के बराबर रखता है, बंद करने पर रीबूट के बाद असली तिथि दिखेगी",applied:"लागू हुआ, Play Integrity पुनः चालू हो रहा है",imp_run:"आयात हो रहा…",imp_ok:"फिंगरप्रिंट आयात हुआ",imp_bad:"आयात विफल",imp_none:"यह pif.json / pif.prop फ़ाइल नहीं है",pak_add:"पैकेज जोड़ें",pak_add_ph:"com.example.app",pak_add_bad:"मान्य पैकेज नाम दर्ज करें",rst:"रीसेट",rst_t:"डिफ़ॉल्ट पर लौटें",rst_s:"यहाँ की सभी सेटिंग वापस लें और Action फिर चलाएँ",rst_dlg:"डिफ़ॉल्ट पर लौटें?",rst_body:"सभी स्विच, spoof वेरिएबल, जाँच अंतराल और कस्टम पैकेज इंस्टॉल के डिफ़ॉल्ट पर लौट जाते हैं, और डाउनलोड किया fingerprint आयातित की जगह लेता है। आपका keybox और प्रति-ऐप keybox असाइनमेंट बने रहते हैं। फिर Action दोबारा चलता है।",rst_ok:"रीसेट",rst_done:"डिफ़ॉल्ट बहाल, Action चल रहा है",rst_fail:"रीसेट विफल, root शेल से reset_defaults.sh चलाएँ"},
   };
+  var AS_I_EXTRA={
+    en:{pi_kicker:"Play Integrity",hero_lead:"Looking",hero_strong:"strong.",vd_strong:"All checks passed on this device",vd_device:"Device integrity passed, strong missing",vd_basic:"Basic integrity passed only",vd_fail:"Integrity checks are failing",vd_wait:"Checking device integrity…",run_action:"Run Action",recheck:"Re-check",run_running:"Running…",run_started:"Action started…",run_done:"Action finished · re-checking",rechecking:"Checking…"},
+    tr:{pi_kicker:"Play Integrity",hero_lead:"Güçlü",hero_strong:"kal.",vd_strong:"Bu cihazda tüm kontroller geçti",vd_device:"Cihaz bütünlüğü geçti, strong eksik",vd_basic:"Yalnızca temel bütünlük geçti",vd_fail:"Bütünlük kontrolleri başarısız",vd_wait:"Cihaz bütünlüğü kontrol ediliyor…",run_action:"Action'ı çalıştır",recheck:"Yeniden kontrol",run_running:"Çalışıyor…",run_started:"Action başlatıldı…",run_done:"Action tamamlandı · yeniden kontrol",rechecking:"Kontrol ediliyor…"},
+    ru:{pi_kicker:"Play Integrity",hero_lead:"Выглядит",hero_strong:"мощно.",vd_strong:"Все проверки пройдены на этом устройстве",vd_device:"Целостность устройства пройдена, strong отсутствует",vd_basic:"Пройдена только базовая целостность",vd_fail:"Проверки целостности не пройдены",vd_wait:"Проверка целостности устройства…",run_action:"Запустить Action",recheck:"Перепроверить",run_running:"Выполняется…",run_started:"Action запущен…",run_done:"Action завершён · перепроверка",rechecking:"Проверка…"},
+    es:{pi_kicker:"Play Integrity",hero_lead:"Te ves",hero_strong:"fuerte.",vd_strong:"Todas las comprobaciones superadas en este dispositivo",vd_device:"Integridad del dispositivo ok, falta strong",vd_basic:"Solo se superó la integridad básica",vd_fail:"Fallan las comprobaciones de integridad",vd_wait:"Comprobando la integridad del dispositivo…",run_action:"Ejecutar Action",recheck:"Recomprobar",run_running:"Ejecutando…",run_started:"Action iniciada…",run_done:"Action terminada · recomprobando",rechecking:"Comprobando…"},
+    pt:{pi_kicker:"Play Integrity",hero_lead:"Muito",hero_strong:"forte.",vd_strong:"Todas as verificações passaram neste dispositivo",vd_device:"Integridade do dispositivo ok, falta strong",vd_basic:"Apenas a integridade básica passou",vd_fail:"As verificações de integridade estão falhando",vd_wait:"Verificando a integridade do dispositivo…",run_action:"Executar Action",recheck:"Verificar novamente",run_running:"Executando…",run_started:"Action iniciada…",run_done:"Action concluída · verificando",rechecking:"Verificando…"},
+    de:{pi_kicker:"Play Integrity",hero_lead:"Sieht",hero_strong:"stark aus.",vd_strong:"Alle Prüfungen auf diesem Gerät bestanden",vd_device:"Geräteintegrität bestanden, strong fehlt",vd_basic:"Nur Basisintegrität bestanden",vd_fail:"Integritätsprüfungen schlagen fehl",vd_wait:"Geräteintegrität wird geprüft…",run_action:"Action ausführen",recheck:"Erneut prüfen",run_running:"Läuft…",run_started:"Action gestartet…",run_done:"Action fertig · prüfe erneut",rechecking:"Prüfe…"},
+    fr:{pi_kicker:"Play Integrity",hero_lead:"Tout",hero_strong:"fort.",vd_strong:"Tous les contrôles réussis sur cet appareil",vd_device:"Intégrité de l’appareil ok, strong manquant",vd_basic:"Seule l’intégrité de base est validée",vd_fail:"Les contrôles d’intégrité échouent",vd_wait:"Vérification de l’intégrité de l’appareil…",run_action:"Lancer Action",recheck:"Revérifier",run_running:"En cours…",run_started:"Action lancée…",run_done:"Action terminée · revérification",rechecking:"Vérification…"},
+    it:{pi_kicker:"Play Integrity",hero_lead:"Stai",hero_strong:"forte.",vd_strong:"Tutti i controlli superati su questo dispositivo",vd_device:"Integrità dispositivo ok, manca strong",vd_basic:"Solo integrità base superata",vd_fail:"I controlli di integrità falliscono",vd_wait:"Controllo integrità del dispositivo…",run_action:"Esegui Action",recheck:"Ricontrolla",run_running:"Esecuzione…",run_started:"Action avviata…",run_done:"Action completata · nuovo controllo",rechecking:"Controllo…"},
+    id:{pi_kicker:"Play Integrity",hero_lead:"Terlihat",hero_strong:"kuat.",vd_strong:"Semua pemeriksaan lolos di perangkat ini",vd_device:"Integritas perangkat lolos, strong belum",vd_basic:"Hanya integritas dasar yang lolos",vd_fail:"Pemeriksaan integritas gagal",vd_wait:"Memeriksa integritas perangkat…",run_action:"Jalankan Action",recheck:"Periksa ulang",run_running:"Menjalankan…",run_started:"Action dimulai…",run_done:"Action selesai · memeriksa ulang",rechecking:"Memeriksa…"},
+    vi:{pi_kicker:"Play Integrity",hero_lead:"Trông",hero_strong:"mạnh.",vd_strong:"Tất cả kiểm tra đều đạt trên thiết bị này",vd_device:"Toàn vẹn thiết bị đạt, thiếu strong",vd_basic:"Chỉ toàn vẹn cơ bản đạt",vd_fail:"Kiểm tra toàn vẹn đang thất bại",vd_wait:"Đang kiểm tra toàn vẹn thiết bị…",run_action:"Chạy Action",recheck:"Kiểm tra lại",run_running:"Đang chạy…",run_started:"Đã bắt đầu Action…",run_done:"Action xong · kiểm tra lại",rechecking:"Đang kiểm tra…"},
+    ar:{pi_kicker:"Play Integrity",hero_lead:"تبدو",hero_strong:"قوياً.",vd_strong:"اجتازت جميع الفحوصات على هذا الجهاز",vd_device:"سلامة الجهاز ناجحة، وstrong غير متوفر",vd_basic:"سلامة الأساس فقط ناجحة",vd_fail:"فحوصات السلامة تفشل",vd_wait:"جارٍ فحص سلامة الجهاز…",run_action:"تشغيل Action",recheck:"إعادة الفحص",run_running:"جارٍ التنفيذ…",run_started:"بدأ تشغيل Action…",run_done:"اكتمل Action · إعادة الفحص",rechecking:"جارٍ الفحص…"},
+    zh:{pi_kicker:"Play Integrity",hero_lead:"状态",hero_strong:"很强。",vd_strong:"此设备已通过全部检查",vd_device:"设备完整性通过，缺少 strong",vd_basic:"仅基础完整性通过",vd_fail:"完整性检查未通过",vd_wait:"正在检查设备完整性…",run_action:"运行 Action",recheck:"重新检查",run_running:"运行中…",run_started:"Action 已启动…",run_done:"Action 已完成 · 重新检查",rechecking:"检查中…"},
+    ja:{pi_kicker:"Play Integrity",hero_lead:"絶好調",hero_strong:"です。",vd_strong:"この端末ですべてのチェックに合格",vd_device:"デバイス整合性は合格、strong が不足",vd_basic:"基本整合性のみ合格",vd_fail:"整合性チェックに失敗しています",vd_wait:"デバイスの整合性を確認中…",run_action:"Action を実行",recheck:"再チェック",run_running:"実行中…",run_started:"Action を開始しました…",run_done:"Action 完了 · 再チェック中",rechecking:"確認中…"},
+    ko:{pi_kicker:"Play Integrity",hero_lead:"강해",hero_strong:"보여요.",vd_strong:"이 기기에서 모든 검사를 통과했습니다",vd_device:"기기 무결성 통과, strong 누락",vd_basic:"기본 무결성만 통과했습니다",vd_fail:"무결성 검사가 실패하고 있습니다",vd_wait:"기기 무결성을 확인하는 중…",run_action:"Action 실행",recheck:"다시 확인",run_running:"실행 중…",run_started:"Action을 시작했습니다…",run_done:"Action 완료 · 다시 확인 중",rechecking:"확인 중…"},
+    hi:{pi_kicker:"Play Integrity",hero_lead:"दिखते",hero_strong:"मज़बूत।",vd_strong:"इस डिवाइस पर सभी जाँच पास हुईं",vd_device:"डिवाइस इंटीग्रिटी पास, strong नहीं",vd_basic:"केवल बेसिक इंटीग्रिटी पास",vd_fail:"इंटीग्रिटी जाँच विफल हो रही हैं",vd_wait:"डिवाइस इंटीग्रिटी जाँची जा रही…",run_action:"Action चलाएँ",recheck:"फिर जाँचें",run_running:"चल रहा…",run_started:"Action शुरू हुआ…",run_done:"Action पूरा · फिर जाँच",rechecking:"जाँच हो रही…"}
+  };
+  Object.keys(AS_I_EXTRA).forEach(function(code){ if(!AS_I[code]) return; Object.keys(AS_I_EXTRA[code]).forEach(function(k){ if(!AS_I[code][k]) AS_I[code][k]=AS_I_EXTRA[code][k]; }); });
   var AS_RTL={ar:1,he:1,fa:1,ur:1};
   var AS_NAMES={en:"English",tr:"Türkçe",ru:"Русский",es:"Español",pt:"Português",de:"Deutsch",fr:"Français",it:"Italiano",id:"Bahasa Indonesia",vi:"Tiếng Việt",ar:"العربية",zh:"中文",ja:"日本語",ko:"한국어",hi:"हिन्दी"};
   function i18nPick(){ try{ var s=localStorage.getItem("as_lang"); if(s&&AS_I[s]) return s; }catch(e){}
@@ -961,6 +1052,7 @@
   var ADV_SUB={en:"Edge cases, defaults already pass",tr:"İstisnai durumlar, varsayılanlar zaten geçiyor",ru:"Особые случаи, значения по умолчанию уже проходят",es:"Casos límite, los valores por defecto ya pasan",pt:"Casos limite, os padrões já passam",de:"Sonderfälle, die Standardwerte bestehen bereits",fr:"Cas limites, les valeurs par défaut passent déjà",it:"Casi limite, i predefiniti passano già",id:"Kasus khusus, nilai bawaan sudah lolos",vi:"Trường hợp đặc biệt, mặc định đã đạt",ar:"حالات خاصة، الإعدادات الافتراضية تجتاز بالفعل",zh:"特殊情况，默认值已通过",ja:"特殊なケース、既定値で既に通過",ko:"예외 상황, 기본값으로 이미 통과",hi:"विशेष स्थितियाँ, डिफ़ॉल्ट पहले से पास हैं"};
   (function(){ var at=q('.tab[data-pg="pgAdv"]'); if(at&&ADV_SUB[CUR_LANG]) at.dataset.sub=ADV_SUB[CUR_LANG]; })();
   i18nApply(CUR_LANG);
+  try{ syncHeroTitle(); }catch(e){}
   var AUTO_STR=tr("v_auto","auto");
   function fmtMins(m){ return (m>=60&&m%60===0)?((m/60)+" "+tr("u_h","h")):(m+" "+tr("u_min","min")); }
   qa("#ivPresets .pill").forEach(function(b){ var mn=parseInt(b.dataset.min,10); if(isFinite(mn)) b.textContent=fmtMins(mn); });
@@ -983,6 +1075,7 @@
     if(__lastS){ try{ paint(__lastS); }catch(e){} }
     // if the Advanced tab is the active one, its hero subtitle is not model-driven
     if(at&&at.classList.contains("on")){ var hs=document.getElementById("heroState"); if(hs&&ADV_SUB[CUR_LANG]) hs.textContent=ADV_SUB[CUR_LANG]; }
+    syncHeroTitle();
     buildLangList();
   }
   if(langList) langList.addEventListener("click",function(e){ var it=e.target&&e.target.closest?e.target.closest("[data-lang]"):null; if(!it) return;
@@ -1006,19 +1099,48 @@
   applyTheme();
 
   // ---- accent color (per-theme palettes, persisted) ----
-  var ACCENTS={blue:{a:"#1b6ef3",s:"#e8f1fe",ad:"#4f97ff",sd:"#14233b"},
-    green:{a:"#159a55",s:"#e2f5ea",ad:"#35d07f",sd:"#0f2a1d"},
-    purple:{a:"#7c4dff",s:"#eee9ff",ad:"#a58bff",sd:"#241a3d"},
-    orange:{a:"#e87c0a",s:"#fdeeda",ad:"#ffab4a",sd:"#33200d"},
-    red:{a:"#e5484d",s:"#fde8e9",ad:"#ff7a7e",sd:"#33151a"}};
-  var curAccent="blue"; try{ var _sa=localStorage.getItem("as_accent"); if(_sa&&ACCENTS[_sa]) curAccent=_sa; }catch(e){}
-  function applyAccent(name){ if(!ACCENTS[name]) name="blue"; curAccent=name; var P=ACCENTS[name];
+  var ACC_SHARED={bg:"--hero-bg",ink:"--hero-ink",sub:"--hero-sub",bd:"--hero-bd",sh:"--hero-sh",core:"--hero-core",coreInk:"--hero-core-ink",chip:"--hero-chip",chipBd:"--hero-chip-bd",glow:"--hero-glow",shape:"--hero-shape",bA:"--bloom-a",bB:"--bloom-b",bC:"--bloom-c",bD:"--bloom-d",bSh:"--bloom-shadow",brandBg:"--brand-bg",brandInk:"--brand-ink",sparkFill:"--spark-fill"};
+  var ACC_MODE={accent:"--accent",soft:"--a-soft",inkOn:"--accent-ink",sh:"--accent-sh",btnBg:"--btn-bg",btnInk:"--btn-ink",btnSh:"--btn-sh",navBg:"--nav-active",navBd:"--nav-active-bd",navInk:"--nav-active-ink",navSh:"--nav-active-sh",dot:"--dot",g1:"--glow1",g2:"--glow2",g3:"--glow3"};
+  var ACCENTS={
+    green:{
+      hero:{bg:"#a8efd1",ink:"#082f24",sub:"#22624f",bd:"#0e3a2c",sh:"#0e3a2c",core:"#0b3d2e",coreInk:"#a7f7dd",chip:"rgba(255,253,246,.82)",chipBd:"#2b725c",glow:"rgba(212,248,255,.7)",shape:"rgba(255,247,226,.55)",bA:"#b9f7df",bB:"#95e8e2",bC:"#8cccff",bD:"#ffb9a2",bSh:"#0b3d2e",brandBg:"#0b3d2e",brandInk:"#8ff3d0",sparkFill:"#ff8668"},
+      L:{accent:"#0f7a5c",soft:"#b9f2db",inkOn:"#fffdf8",sh:"#0b3d2e",btnBg:"#0b3d2e",btnInk:"#f4fff9",btnSh:"#f78566",navBg:"#a8efd1",navBd:"#0e3a2c",navInk:"#082e24",navSh:"#f78566",dot:"#173f32",g1:"rgba(165,233,255,.42)",g2:"rgba(255,196,159,.5)",g3:"rgba(202,188,255,.35)"},
+      D:{accent:"#45d6a5",soft:"#123b2e",inkOn:"#04241a",sh:"#020806",btnBg:"#a8efd1",btnInk:"#06231b",btnSh:"#ff8a6d",navBg:"#a8efd1",navBd:"#0b3327",navInk:"#082e24",navSh:"#f78566",dot:"#8fe8c7",g1:"rgba(80,180,220,.12)",g2:"rgba(255,150,110,.12)",g3:"rgba(150,130,255,.10)"}
+    },
+    blue:{
+      hero:{bg:"#b6e2ff",ink:"#082c47",sub:"#245a80",bd:"#0e3654",sh:"#0e3654",core:"#0f3d66",coreInk:"#c8edff",chip:"rgba(255,253,246,.84)",chipBd:"#2e6a99",glow:"rgba(255,226,184,.66)",shape:"rgba(255,247,226,.52)",bA:"#c7ecff",bB:"#8ed2ff",bC:"#98b8ff",bD:"#ffc3a5",bSh:"#0f3d66",brandBg:"#0f3659",brandInk:"#9cd6ff",sparkFill:"#ffb168"},
+      L:{accent:"#1b5fd6",soft:"#dbeaff",inkOn:"#fffdf8",sh:"#0c2e74",btnBg:"#103f6e",btnInk:"#f4fbff",btnSh:"#ff9a76",navBg:"#b6e2ff",navBd:"#0e3654",navInk:"#082c47",navSh:"#ff9a76",dot:"#163a5c",g1:"rgba(169,219,255,.5)",g2:"rgba(255,196,159,.46)",g3:"rgba(188,204,255,.4)"},
+      D:{accent:"#6fa9ff",soft:"#132b4a",inkOn:"#041a33",sh:"#020b18",btnBg:"#a3d8ff",btnInk:"#06233d",btnSh:"#ff9a76",navBg:"#a3d8ff",navBd:"#0b2d4a",navInk:"#06233d",navSh:"#ff9a76",dot:"#8dcaff",g1:"rgba(80,170,240,.14)",g2:"rgba(255,150,110,.11)",g3:"rgba(120,160,255,.13)"}
+    },
+    purple:{
+      hero:{bg:"#ddceff",ink:"#2a1648",sub:"#5d3e8f",bd:"#38205c",sh:"#38205c",core:"#422469",coreInk:"#ebdfff",chip:"rgba(255,253,246,.84)",chipBd:"#6f4da0",glow:"rgba(255,214,190,.66)",shape:"rgba(255,247,226,.52)",bA:"#e9deff",bB:"#c6b1ff",bC:"#ffaad8",bD:"#ffd79b",bSh:"#422469",brandBg:"#38205c",brandInk:"#dac7ff",sparkFill:"#ffc266"},
+      L:{accent:"#6a3fd4",soft:"#ece5ff",inkOn:"#fffdf8",sh:"#3a1e85",btnBg:"#43246f",btnInk:"#fbf5ff",btnSh:"#ffc46b",navBg:"#ddceff",navBd:"#38205c",navInk:"#2a1648",navSh:"#ffc46b",dot:"#2f2250",g1:"rgba(207,188,255,.5)",g2:"rgba(255,196,159,.46)",g3:"rgba(180,220,255,.42)"},
+      D:{accent:"#b39cff",soft:"#2b2148",inkOn:"#1a1038",sh:"#0d071a",btnBg:"#d9c8ff",btnInk:"#27124c",btnSh:"#ffc46b",navBg:"#d9c8ff",navBd:"#2c1a52",navInk:"#27124c",navSh:"#ffc46b",dot:"#b9a5ff",g1:"rgba(150,120,255,.16)",g2:"rgba(255,150,170,.11)",g3:"rgba(110,170,255,.12)"}
+    },
+    orange:{
+      hero:{bg:"#ffd4aa",ink:"#4a2708",sub:"#885322",bd:"#653c12",sh:"#653c12",core:"#6e3d0c",coreInk:"#ffe5c0",chip:"rgba(255,253,246,.86)",chipBd:"#a36a2e",glow:"rgba(188,235,255,.7)",shape:"rgba(255,247,226,.5)",bA:"#ffe4c2",bB:"#ffc58f",bC:"#ffb18d",bD:"#ffe68f",bSh:"#6e3d0c",brandBg:"#6e3d0c",brandInk:"#ffe0b8",sparkFill:"#5fd6c4"},
+      L:{accent:"#b85f00",soft:"#ffe6cc",inkOn:"#fffdf8",sh:"#6b3700",btnBg:"#7a3f08",btnInk:"#fff9f0",btnSh:"#2f9482",navBg:"#ffd4aa",navBd:"#653c12",navInk:"#4a2708",navSh:"#2f9482",dot:"#4b2e12",g1:"rgba(255,208,158,.55)",g2:"rgba(188,235,255,.42)",g3:"rgba(255,236,176,.4)"},
+      D:{accent:"#ffb35c",soft:"#3e2c16",inkOn:"#3a2005",sh:"#120a02",btnBg:"#ffd09a",btnInk:"#451f02",btnSh:"#48b3a0",navBg:"#ffd09a",navBd:"#4b2a09",navInk:"#451f02",navSh:"#48b3a0",dot:"#ffc27a",g1:"rgba(255,160,80,.14)",g2:"rgba(120,200,190,.10)",g3:"rgba(255,210,120,.10)"}
+    },
+    red:{
+      hero:{bg:"#ffd0cf",ink:"#4c1218",sub:"#873a42",bd:"#6b1e27",sh:"#6b1e27",core:"#731d28",coreInk:"#ffe1e3",chip:"rgba(255,253,246,.86)",chipBd:"#aa4854",glow:"rgba(255,227,180,.66)",shape:"rgba(255,247,226,.52)",bA:"#ffe0e4",bB:"#ffb8c0",bC:"#ff9d8f",bD:"#ffd18a",bSh:"#731d28",brandBg:"#6b1e27",brandInk:"#ffd3d5",sparkFill:"#ffd36a"},
+      L:{accent:"#c8383f",soft:"#ffe1e1",inkOn:"#fffdf8",sh:"#711820",btnBg:"#7d1d29",btnInk:"#fff7f7",btnSh:"#dda53d",navBg:"#ffd0cf",navBd:"#6b1e27",navInk:"#4c1218",navSh:"#dda53d",dot:"#4f1a20",g1:"rgba(255,195,195,.52)",g2:"rgba(255,214,160,.42)",g3:"rgba(220,200,255,.35)"},
+      D:{accent:"#ff8b8e",soft:"#3d1c1f",inkOn:"#3b0d10",sh:"#140405",btnBg:"#ffb9bc",btnInk:"#450d12",btnSh:"#e6aa47",navBg:"#ffb9bc",navBd:"#4c1319",navInk:"#450d12",navSh:"#e6aa47",dot:"#ff9da2",g1:"rgba(255,100,110,.14)",g2:"rgba(255,180,100,.10)",g3:"rgba(160,140,255,.10)"}
+    }
+  };
+  var curAccent="green"; try{ var _sa=localStorage.getItem("as_accent"); if(_sa&&ACCENTS[_sa]) curAccent=_sa; }catch(e){}
+  function applyAccent(name){ if(!ACCENTS[name]) name="green"; curAccent=name; var A=ACCENTS[name];
     var _m=order[ti]; var _dark=_m==="dark"||(_m==="system"&&typeof matchMedia!=="undefined"&&matchMedia("(prefers-color-scheme:dark)").matches);
-    root.style.setProperty("--accent",_dark?P.ad:P.a); root.style.setProperty("--a-soft",_dark?P.sd:P.s);
-    qa(".accdot").forEach(function(d){ d.classList.toggle("on",d.dataset.acc===name); });
-    try{ if(name==="blue") localStorage.removeItem("as_accent"); else localStorage.setItem("as_accent",name); }catch(e){} }
+    var _o=A.hero, _p=_dark?A.D:A.L, k;
+    for(k in ACC_SHARED){ if(_o[k]) root.style.setProperty(ACC_SHARED[k],_o[k]); }
+    for(k in ACC_MODE){ if(_p[k]) root.style.setProperty(ACC_MODE[k],_p[k]); }
+    root.style.setProperty("--hl",_p.accent); root.style.setProperty("--sw-on",_p.accent); root.style.setProperty("--sw-on-bd",_p.sh);
+    root.style.setProperty("--dot-on",_p.accent); root.style.setProperty("--spark-stroke",_o.bd);
+    qa(".accdot").forEach(function(d){ var on=d.dataset.acc===name; d.classList.toggle("on",on); d.setAttribute("aria-pressed",on?"true":"false"); });
+    try{ if(name==="green") localStorage.removeItem("as_accent"); else localStorage.setItem("as_accent",name); }catch(e){} }
   qa(".accdot").forEach(function(d){ d.addEventListener("click",function(){ applyAccent(d.dataset.acc); }); });
   if(themeBtn) themeBtn.addEventListener("click",function(){ applyAccent(curAccent); });
+  if(typeof matchMedia!=="undefined"){ var _mq=matchMedia("(prefers-color-scheme:dark)"); var _onMq=function(){ applyAccent(curAccent); }; if(_mq.addEventListener) _mq.addEventListener("change",_onMq); else if(_mq.addListener) _mq.addListener(_onMq); }
   applyAccent(curAccent);
 
   // ---- status refresh helper ----
@@ -1028,11 +1150,14 @@
   function docBadge(id,txt,cls){ var b=document.getElementById(id); if(!b) return; b.textContent=txt; b.className="badge"+(cls?" "+cls:""); }
   function docSet(id,txt){ var e=document.getElementById(id); if(e) e.textContent=txt; }
   function renderLocalChecks(ov){
-    var checks=q(".statusbar .checks"); if(!checks) return;
-    var DISC={"3":["🟢","🟢","🟢"],"2":["🟢","🟢","🔴"],"1":["🟢","🔴","🔴"],"0":["🔴","🔴","🔴"]};
-    var arr=DISC[ov]; if(!arr){ var _fb={ok:"3",warn:"2",fail:"0"}; arr=DISC[_fb[ov]]; } if(!arr) return;
-    checks.innerHTML=arr.map(function(ch){ var pass=ch==="🟢";
-      return '<svg class="vico '+(pass?"pass":"fail")+'" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true">'+(pass?CHK:CROSS)+'</svg>'; }).join("");
+    var s=String(ov==null?"":ov).trim().toLowerCase(), lvl=-1;
+    if(s==="3"||s==="ok"||s==="pass"||s==="strong") lvl=3;
+    else if(s==="2"||s==="warn"||s==="warning"||s==="device") lvl=2;
+    else if(s==="1"||s==="basic") lvl=1;
+    else if(s==="0"||s==="fail"||s==="failed") lvl=0;
+    if(lvl<0) return;
+    doctorLevel=lvl;
+    setCheckPills(CHK_FLAGS[lvl]); setVerdict(lvl);
   }
   function renderDoctor(o){
     var kbSub,kbTxt,kbCls="";
@@ -1067,16 +1192,57 @@
   function fetchDoctor(){ if(fetchDoctor._p) return fetchDoctor._p;
     fetchDoctor._p=ksuExec("sh "+shq(MOD+"/doctor.sh")+" status").then(function(r){ fetchDoctor._p=null; var o={}; (r.stdout||"").split("\n").forEach(function(l){ var i=l.indexOf("="); if(i>0) o[l.slice(0,i).trim()]=l.slice(i+1).trim(); }); if(o.fp_model!==undefined||o.kb_present!==undefined) renderDoctor(o); },function(){ fetchDoctor._p=null; });
     return fetchDoctor._p; }
-  var docFixBtn=document.getElementById("docFix"), docBusy=false;
-  if(docFixBtn) docFixBtn.addEventListener("click",function(){ if(docBusy) return; docBusy=true; docFixBtn.disabled=true; docFixBtn.style.opacity=".55";
-    applyPif("sh "+shq(MOD+"/doctor.sh")+" fix", tr("doc_fix","Repair"), 200, "", "");
-    var _tries=0; var _iv=setInterval(function(){ _tries++;
-      ksuExec("cat "+shq(APPLY_RES)+" 2>/dev/null").then(function(r){ var out=(r.stdout||"").trim();
-        if(_tries>40||/(^|\n)OK\b/.test(out)||/ERR/.test(out)){ clearInterval(_iv); docBusy=false; docFixBtn.disabled=false; docFixBtn.style.opacity=""; fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); } });
-    },1500); });
-  var docRefBtn=document.getElementById("docRefresh");
-  if(docRefBtn) docRefBtn.addEventListener("click",function(){ fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); setTimeout(function(){ refreshStatus(); },4000); });
-  qa(".kb-src").forEach(function(b){ b.addEventListener("click",function(){ var v=b.dataset.src; qa(".kb-src").forEach(function(x){ x.classList.toggle("solid",x===b); }); setting("kb_source",v); flushNow(); if(__lastS) __lastS.kb_source=v; deferBg('sh "'+MOD+'/keybox_fetch.sh" >/dev/null 2>&1'); setTimeout(function(){ fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); },8000); toast(tr("kb_src_t","Keybox source")+": "+(v==="repo"?tr("kb_src_repo","RKP"):tr("kb_src_ev","Evoker")),3000); }); });
+  var ACTION_UI_STATUS=AS+"/.ui_action_status", ACTION_UI_LOG=AS+"/ui_action.log";
+  var runActionBtn=document.getElementById("runActionBtn"), runBusy=false, runPoll=null;
+  function runActionFinish(code){
+    if(!runBusy) return; if(runPoll){ clearTimeout(runPoll); runPoll=null; }
+    runBusy=false; runActionBtn.disabled=false; runActionBtn.classList.remove("busy");
+    var lbl=runActionBtn.querySelector("span"); if(lbl) lbl.textContent=tr("run_action","Run Action");
+    if(code===null){ toast(tr("run_fail","Could not start Action"),3000); return; }
+    if(code===""){ toast(tr("run_still","Still running…"),3000); return; }
+    fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual');
+    setTimeout(function(){ fetchDoctor(); refreshStatus(); },2500);
+    toast(tr("run_done","Action finished · re-checking"),3000);
+  }
+  function runActionPoll(tries){
+    if(!runBusy) return;
+    ksuExec("cat "+shq(ACTION_UI_STATUS)+" 2>/dev/null").then(function(r){
+      if(!runBusy) return;
+      var st=(r.stdout||"").trim();
+      if(st!==""){ runActionFinish(st); return; }
+      if(tries<=0){ runActionFinish(""); return; }
+      runPoll=setTimeout(function(){ runActionPoll(tries-1); },650);
+    },function(){ if(runBusy) runPoll=setTimeout(function(){ runActionPoll(tries-1); },650); });
+  }
+  if(runActionBtn) runActionBtn.addEventListener("click",function(){
+    if(runBusy) return; runBusy=true;
+    var lbl=runActionBtn.querySelector("span");
+    runActionBtn.disabled=true; runActionBtn.classList.add("busy");
+    if(lbl) lbl.textContent=tr("run_running","Running…");
+    toast(tr("run_started","Action started…"),2400);
+    ksuExec("mkdir -p "+shq(AS)+"; rm -f "+shq(ACTION_UI_STATUS)+"; ({ sh "+shq(MOD+"/action.sh")+" </dev/null >"+shq(ACTION_UI_LOG)+" 2>&1; echo $? >"+shq(ACTION_UI_STATUS)+"; } >/dev/null 2>&1 &) ; echo started").then(function(r){
+      if(r.errno!==0||!/started/.test(r.stdout||"")){ runActionFinish(null); return; }
+      runPoll=setTimeout(function(){ runActionPoll(280); },400);
+    },function(){ runActionFinish(null); });
+  });
+  var recheckBtn=document.getElementById("recheckBtn"), reBusy=false;
+  if(recheckBtn) recheckBtn.addEventListener("click",function(){
+    if(reBusy) return; reBusy=true;
+    var lbl=recheckBtn.querySelector("span");
+    recheckBtn.disabled=true; recheckBtn.classList.add("busy");
+    if(lbl) lbl.textContent=tr("rechecking","Checking…");
+    deferBg('sh "'+MOD+'/status_fetch.sh" manual');
+    fetchDoctor().then(function(){
+      setTimeout(function(){
+        reBusy=false; recheckBtn.disabled=false; recheckBtn.classList.remove("busy");
+        if(lbl) lbl.textContent=tr("recheck","Re-check");
+      },600);
+    },function(){
+      reBusy=false; recheckBtn.disabled=false; recheckBtn.classList.remove("busy");
+      if(lbl) lbl.textContent=tr("recheck","Re-check");
+    });
+  });
+  qa(".kb-src").forEach(function(b){ b.addEventListener("click",function(){ var v=b.dataset.src; qa(".kb-src").forEach(function(x){ x.classList.toggle("solid",x===b); }); setting("kb_source",v); flushNow(); if(__lastS){ __lastS.kb_source=v; paintKbMini(__lastS); } deferBg('sh "'+MOD+'/keybox_fetch.sh" >/dev/null 2>&1'); setTimeout(function(){ fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); },8000); toast(tr("kb_src_t","Keybox source")+": "+(v==="repo"?tr("kb_src_repo","RKP"):tr("kb_src_ev","Evoker")),3000); }); });
   fetchDoctor();
 
   // ---- log viewer ----

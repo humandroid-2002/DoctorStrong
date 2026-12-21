@@ -57,7 +57,7 @@ if ! grep -q '^FINGERPRINT=google/' "$TMP" 2>/dev/null && \
     exit 1
 fi
 
-# Hold an imported print's patch back to the rolling safe month before install.
+# Apply the opt-in rolling patch clamp before install (no-op when safe mode is off).
 safe_patch_rewrite "$TMP"
 
 if engine_install_pif "$TMP"; then

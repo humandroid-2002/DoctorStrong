@@ -148,7 +148,7 @@ for f in module.prop service.sh post-fs-data.sh action.sh \
   install_file "$f" "$MODPATH"
 done
 
-# Bundled QPR3 Beta 5.1 fingerprints for the beta picker (beta_pif.sh list/get
+# Bundled tested Pixel fingerprints for the beta picker (beta_pif.sh list/get
 # read them locally; nothing is fetched). Extract every pifs/*.pif.prop the zip
 # ships — an explicit list here would silently fall behind when devices are
 # added, which is exactly how pifs/ went missing from installs.

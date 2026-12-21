@@ -64,9 +64,10 @@ fi
 [ -z "$SP" ] && SP=$(getprop ro.build.version.security_patch 2>/dev/null)
 [ -z "$SP" ] && exit 1
 
-# Never attest the current (banned) month's patch. This is the last line of
-# defence for every source — auto, imported, beta or manual.
-if safe_patch_ok; then
+# Optional rolling safe patch (opt-in via safe_patch=1): clamp every source —
+# auto, imported, beta or manual — to the previous-month date when enabled.
+# When off (the default) the fingerprint's own patch is attested unchanged.
+if safe_patch_ok && [ -n "$(safe_patch_date)" ]; then
     SP=$(safe_patch_clamp "$SP")
     for _pf in "$MODPATH/custom.pif.prop" "$MODPATH/pif.prop" \
                "$CONFIG_DIR/custom.pif.prop" "$CONFIG_DIR/pif.prop"; do
