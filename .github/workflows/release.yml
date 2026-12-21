@@ -56,6 +56,7 @@ jobs:
             echo
           } > RELEASE_NOTES.md
           awk -v v="## ${GITHUB_REF_NAME}" '
+            { sub(/\r$/, "") }
             $0==v {f=1; next}
             /^## / {f=0}
             f {print}
