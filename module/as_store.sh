@@ -41,6 +41,7 @@ AS_SPOOF="$AS_DIR/spoof.conf"
 AS_IMPORTED="$AS_DIR/imported"
 AS_LOGS="$AS_DIR/logs"
 AS_TMP="$AS_DIR/tmp"
+AS_KV_MAX=${AS_KV_MAX:-65536}
 
 # Every helper below swallows the status of commands whose failure is normal
 # (a key that is not there, a grep that matches nothing). A caller running under
@@ -133,8 +134,103 @@ _kv_get() {
     # caller running under `set -e` must not die just because a setting has
     # never been written.
     [ -f "$1" ] || return 0
+    if _kv_file_big "$1"; then
+        return 0
+    fi
     sed -n "s/^$2=//p" "$1" 2>/dev/null | head -1
     return 0
+}
+
+_kv_file_big() {
+    [ -f "$1" ] || return 1
+    _kvsz=$(stat -c %s "$1" 2>/dev/null) || _kvsz=""
+    case "$_kvsz" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$_kvsz" -gt "$AS_KV_MAX" ]
+}
+
+_kv_lock_owner_dead() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$1" 2>/dev/null || return 0
+    if [ -n "$2" ]; then
+        _kvds=$(_proc_start "$1")
+        [ -n "$_kvds" ] && [ "$_kvds" != "$2" ] && return 0
+    fi
+    return 1
+}
+
+_kv_lock() {
+    _kvld="$1.lock"
+    _kvln=0
+    _kvlmiss=0
+    while ! mkdir "$_kvld" 2>/dev/null; do
+        if [ ! -d "$_kvld" ]; then
+            _kvln=$((_kvln + 1))
+            [ "$_kvln" -ge 3 ] && return 1
+            continue
+        fi
+        _kvln=0
+        if [ -f "$_kvld/owner" ]; then
+            _kvlmiss=0
+            _kvlpid=""; _kvlstart=""
+            read _kvlpid _kvlstart < "$_kvld/owner" 2>/dev/null || :
+            if _kv_lock_owner_dead "$_kvlpid" "$_kvlstart"; then
+                rm -rf "$_kvld" 2>/dev/null || :
+                continue
+            fi
+        else
+            _kvlmiss=$((_kvlmiss + 1))
+            if [ "$_kvlmiss" -ge 200 ]; then
+                rm -rf "$_kvld" 2>/dev/null || :
+                _kvlmiss=0
+                continue
+            fi
+        fi
+        sleep 0.05 2>/dev/null || sleep 1
+    done
+    _kvlpid=""; _kvlrest=""
+    read _kvlpid _kvlrest < /proc/self/stat 2>/dev/null || _kvlpid=$$
+    _kvlstart=$(_proc_start "$_kvlpid")
+    if ! printf '%s %s\n' "$_kvlpid" "$_kvlstart" > "$_kvld/owner" 2>/dev/null; then
+        rm -rf "$_kvld" 2>/dev/null || :
+        return 1
+    fi
+    _KVL_PID="$_kvlpid"
+    _KVL_START="$_kvlstart"
+    return 0
+}
+
+_kv_unlock() {
+    _kvud="$1.lock"
+    if [ -f "$_kvud/owner" ]; then
+        _kvupid=""; _kvustart=""
+        read _kvupid _kvustart < "$_kvud/owner" 2>/dev/null || :
+        if [ "$_kvupid" != "$_KVL_PID" ] || [ "$_kvustart" != "$_KVL_START" ]; then
+            return 0
+        fi
+    fi
+    rm -f "$_kvud/owner" 2>/dev/null || :
+    rmdir "$_kvud" 2>/dev/null || rm -rf "$_kvud" 2>/dev/null || :
+    return 0
+}
+
+_kv_temp() {
+    if command -v mktemp >/dev/null 2>&1; then
+        _kvttmp=$(mktemp "${1}.tmp.XXXXXX" 2>/dev/null) || _kvttmp=""
+        if [ -n "$_kvttmp" ]; then
+            printf '%s\n' "$_kvttmp"
+            return 0
+        fi
+    fi
+    _kvtseq=0
+    while [ "$_kvtseq" -lt 100 ]; do
+        _kvttmp="${1}.tmp.$$.$_kvtseq"
+        if (umask 077; set -C; : > "$_kvttmp") 2>/dev/null; then
+            printf '%s\n' "$_kvttmp"
+            return 0
+        fi
+        _kvtseq=$((_kvtseq + 1))
+    done
+    return 1
 }
 
 _kv_set() {
@@ -142,11 +238,31 @@ _kv_set() {
     # mid-write can never leave a half-line the next boot reads as garbage.
     as_init
     _kvf="$1"; _kvk="$2"; _kvv="$3"
-    [ -f "$_kvf" ] || : > "$_kvf"
-    { grep -v "^$_kvk=" "$_kvf" 2>/dev/null; echo "$_kvk=$_kvv"; } > "$_kvf.new" 2>/dev/null &&
-        mv -f "$_kvf.new" "$_kvf" 2>/dev/null
+    if ! _kv_lock "$_kvf"; then
+        unset _kvf _kvk _kvv
+        return 0
+    fi
+    _kvtmp=$(_kv_temp "$_kvf") || {
+        _kv_unlock "$_kvf"
+        unset _kvf _kvk _kvv
+        return 0
+    }
+    if _kv_file_big "$_kvf"; then
+        if printf '%s=%s\n' "$_kvk" "$_kvv" > "$_kvtmp" 2>/dev/null; then
+            mv -f "$_kvtmp" "$_kvf" 2>/dev/null || rm -f "$_kvtmp" 2>/dev/null || :
+        else
+            rm -f "$_kvtmp" 2>/dev/null || :
+        fi
+    else
+        if { [ ! -f "$_kvf" ] || grep -a -v "^$_kvk=" "$_kvf" 2>/dev/null; printf '%s=%s\n' "$_kvk" "$_kvv"; } > "$_kvtmp" 2>/dev/null; then
+            mv -f "$_kvtmp" "$_kvf" 2>/dev/null || rm -f "$_kvtmp" 2>/dev/null || :
+        else
+            rm -f "$_kvtmp" 2>/dev/null || :
+        fi
+    fi
     chmod 600 "$_kvf" 2>/dev/null || :
-    unset _kvf _kvk _kvv
+    _kv_unlock "$_kvf"
+    unset _kvf _kvk _kvv _kvtmp
     return 0
 }
 
@@ -155,8 +271,37 @@ _kv_del() {
     # nothing to print, which is exit 1 and not an error here, so the status is
     # swallowed rather than handed to a caller running under `set -e`.
     [ -f "$1" ] || return 0
-    grep -v "^$2=" "$1" 2>/dev/null > "$1.new" || :
-    mv -f "$1.new" "$1" 2>/dev/null || :
+    _kvf="$1"; _kvk="$2"
+    if ! _kv_lock "$_kvf"; then
+        unset _kvf _kvk
+        return 0
+    fi
+    _kvtmp=$(_kv_temp "$_kvf") || {
+        _kv_unlock "$_kvf"
+        unset _kvf _kvk
+        return 0
+    }
+    if _kv_file_big "$_kvf"; then
+        if : > "$_kvtmp" 2>/dev/null; then
+            mv -f "$_kvtmp" "$_kvf" 2>/dev/null || rm -f "$_kvtmp" 2>/dev/null || :
+        else
+            rm -f "$_kvtmp" 2>/dev/null || :
+        fi
+    else
+        if grep -a -v "^$_kvk=" "$_kvf" > "$_kvtmp" 2>/dev/null; then
+            mv -f "$_kvtmp" "$_kvf" 2>/dev/null || rm -f "$_kvtmp" 2>/dev/null || :
+        else
+            _kvst=$?
+            if [ "$_kvst" -eq 1 ]; then
+                mv -f "$_kvtmp" "$_kvf" 2>/dev/null || rm -f "$_kvtmp" 2>/dev/null || :
+            else
+                rm -f "$_kvtmp" 2>/dev/null || :
+            fi
+        fi
+    fi
+    chmod 600 "$_kvf" 2>/dev/null || :
+    _kv_unlock "$_kvf"
+    unset _kvf _kvk _kvtmp _kvst
     return 0
 }
 
@@ -242,12 +387,25 @@ as_int() {
 # its default.
 as_seed() {
     as_init
-    for _k in $AS_KEYS; do
-        printf '%s=%s
-' "$_k" "$(as_get "$_k")"
-    done > "$AS_CONF.new" 2>/dev/null && mv -f "$AS_CONF.new" "$AS_CONF" 2>/dev/null
+    if ! _kv_lock "$AS_CONF"; then
+        return 0
+    fi
+    _kvtmp=$(_kv_temp "$AS_CONF") || {
+        _kv_unlock "$AS_CONF"
+        return 0
+    }
+    if {
+        for _k in $AS_KEYS; do
+            printf '%s=%s\n' "$_k" "$(as_get "$_k")"
+        done
+    } > "$_kvtmp" 2>/dev/null; then
+        mv -f "$_kvtmp" "$AS_CONF" 2>/dev/null || rm -f "$_kvtmp" 2>/dev/null || :
+    else
+        rm -f "$_kvtmp" 2>/dev/null || :
+    fi
     chmod 600 "$AS_CONF" 2>/dev/null || :
-    unset _k
+    _kv_unlock "$AS_CONF"
+    unset _k _kvtmp
     return 0
 }
 
@@ -264,19 +422,42 @@ st_del() { _kv_del "$AS_STATE" "$1"; }
 _kv_set_multi() {
     as_init
     _kvf="$1"; shift
-    [ -f "$_kvf" ] || : > "$_kvf"
-    _pat=""; _add=""
+    if [ "$#" -lt 2 ]; then
+        unset _kvf
+        return 0
+    fi
+    _kvpat=""; _kvadd=""
     while [ "$#" -ge 2 ]; do
-        _pat="${_pat:+$_pat|}^$1="
-        _add="$_add$1=$2
+        _kvpat="${_kvpat:+$_kvpat|}^$1="
+        _kvadd="${_kvadd}$1=$2
 "
         shift 2
     done
-    [ -n "$_pat" ] || return 0
-    { grep -vE "$_pat" "$_kvf" 2>/dev/null; printf '%s' "$_add"; } > "$_kvf.new" 2>/dev/null &&
-        mv -f "$_kvf.new" "$_kvf" 2>/dev/null
+    if ! _kv_lock "$_kvf"; then
+        unset _kvf _kvpat _kvadd
+        return 0
+    fi
+    _kvtmp=$(_kv_temp "$_kvf") || {
+        _kv_unlock "$_kvf"
+        unset _kvf _kvpat _kvadd
+        return 0
+    }
+    if _kv_file_big "$_kvf"; then
+        if printf '%s' "$_kvadd" > "$_kvtmp" 2>/dev/null; then
+            mv -f "$_kvtmp" "$_kvf" 2>/dev/null || rm -f "$_kvtmp" 2>/dev/null || :
+        else
+            rm -f "$_kvtmp" 2>/dev/null || :
+        fi
+    else
+        if { [ ! -f "$_kvf" ] || grep -a -vE "$_kvpat" "$_kvf" 2>/dev/null; printf '%s' "$_kvadd"; } > "$_kvtmp" 2>/dev/null; then
+            mv -f "$_kvtmp" "$_kvf" 2>/dev/null || rm -f "$_kvtmp" 2>/dev/null || :
+        else
+            rm -f "$_kvtmp" 2>/dev/null || :
+        fi
+    fi
     chmod 600 "$_kvf" 2>/dev/null || :
-    unset _kvf _pat _add
+    _kv_unlock "$_kvf"
+    unset _kvf _kvpat _kvadd _kvtmp
     return 0
 }
 as_set_multi() { _kv_set_multi "$AS_CONF" "$@"; as_seed; }
