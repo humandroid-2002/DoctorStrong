@@ -1,17 +1,21 @@
 #!/system/bin/sh
 # DoctorStrong — keep the security patch level consistent across:
-#   1. /data/adb/tricky_store/security_patch.txt  — the patch level TEESimulator
-#      stamps into the keystore hardware attestation. If this is missing or
-#      stale the verdict drops to DEVICE even with a good keybox.
-#   2. ro.build.version.security_patch system props — what Build.VERSION and
-#      most app-side patch checks read.
+#   1. /data/adb/tricky_store/security_patch.txt — the partition dates
+#      TEESimulator stamps into the keystore hardware attestation.
+#   2. The PIF wildcard `*.security_patch` PIF's zygisk hook reports to apps.
+#   3. The real ro.build/ro.vendor security_patch properties (boot/apply).
+#   4. TEESimulator's config.json (via teesim_gen_config after this script).
 #
-# Source of truth: the SECURITY_PATCH=YYYY-MM-DD line from the active pif file
-# (produced by autopif4). Falls back to the live system prop if no pif yet.
+# Source of truth for Auto: the SECURITY_PATCH=YYYY-MM-DD line from the active
+# pif file. Each partition follows patch_resolve.sh:
+#   - toggle off       -> fingerprint date, no override
+#   - toggle on, auto  -> YYYY-MM-01 for system, vendor and boot; the PIF file
+#                         itself keeps its own fingerprint SECURITY_PATCH date
+#   - toggle on, manual-> custom valid YYYY-MM-DD, verbatim
 #
 # Usage:
-#   sh sync_patch.sh         # write security_patch.txt only (install / action)
-#   sh sync_patch.sh boot    # also resetprop the system props (post-fs-data)
+#   sh sync_patch.sh         # write security_patch.txt + pif wildcard
+#   sh sync_patch.sh boot    # also apply the real system/vendor properties
 
 case "$0" in
     */*) MODPATH=$(cd "${0%/*}" 2>/dev/null && pwd) ;;
@@ -20,7 +24,7 @@ esac
 [ -z "$MODPATH" ] && MODPATH="$PWD"
 CONFIG_DIR=/data/adb/tricky_store
 [ -f "$MODPATH/as_store.sh" ] && . "$MODPATH/as_store.sh"
-[ -f "$MODPATH/safe_patch.sh" ] && . "$MODPATH/safe_patch.sh"
+[ -f "$MODPATH/patch_resolve.sh" ] && . "$MODPATH/patch_resolve.sh"
 MODE="${1:-}"
 
 # --- find the dotted patch (YYYY-MM-DD) from a pif file -------------------
@@ -37,96 +41,41 @@ for f in "$MODPATH/custom.pif.prop" "$MODPATH/pif.prop" \
          "$CONFIG_DIR/custom.pif.prop" "$CONFIG_DIR/pif.prop"; do
     [ -s "$f" ] || continue
     SP=$(grep -m1 '^SECURITY_PATCH=' "$f" | cut -d= -f2- | tr -d ' "'\''\r')
+    command -v pr_dot >/dev/null 2>&1 && SP=$(pr_dot "$SP" 2>/dev/null)
+    [ -n "$SP" ] || continue
     # Skip stale epoch garbage (e.g. 1971-02-05 from the empty-patch era):
     # a later healthy copy wins, else the getprop fallback below applies
     # instead of poisoning security_patch.txt and /data/adb/pif.prop.
     case "$SP" in 19[0-9][0-9]-*|20[0-1][0-9]-*) SP=""; continue ;; esac
     [ -n "$SP" ] && { SRC="$f"; break; }
 done
-
-# Feed TEESimulator's PatchLevelManager its expected PIF prop at the global
-# path it watches (/data/adb/pif.prop). It auto-derives the attestation patch
-# level + resetprops ro.build.version.security_patch from this file, keeping
-# the keystore attestation in lock-step with the Build/* fingerprint PIF
-# spoofs. (The module-folder path it also checks no longer exists by design.)
-# Only TEESimulator-RS's PatchLevelManager reads this global path. On the
-# TrickyStoreOSS / TEESimulator(JingMatrix) engines it would just be a stray,
-# world-readable copy of the spoofed pif, so write it only when RS is active —
-# and clear any stale copy left from a previous engine.
-if grep -q '^ATTEST=tee$' "$MODPATH/attest.sh" 2>/dev/null; then
-    if [ -n "$SRC" ] && [ "$SRC" != "/data/adb/pif.prop" ]; then
-        cp -f "$SRC" /data/adb/pif.prop 2>/dev/null && chmod 644 /data/adb/pif.prop 2>/dev/null
-    fi
-else
-    rm -f /data/adb/pif.prop 2>/dev/null
-fi
 # fall back to whatever the device already reports
-[ -z "$SP" ] && SP=$(getprop ro.build.version.security_patch 2>/dev/null)
-[ -z "$SP" ] && exit 1
-
-# Optional rolling safe patch (opt-in via safe_patch=1): clamp every source —
-# auto, imported, beta or manual — to the previous-month date when enabled.
-# When off (the default) the fingerprint's own patch is attested unchanged.
-if safe_patch_ok && [ -n "$(safe_patch_date)" ]; then
-    SP=$(safe_patch_clamp "$SP")
-    for _pf in "$MODPATH/custom.pif.prop" "$MODPATH/pif.prop" \
-               "$CONFIG_DIR/custom.pif.prop" "$CONFIG_DIR/pif.prop"; do
-        [ -s "$_pf" ] && safe_patch_rewrite "$_pf"
-    done
-    unset _pf
-    if grep -q '^ATTEST=tee$' "$MODPATH/attest.sh" 2>/dev/null && \
-       [ -n "$SRC" ] && [ "$SRC" != /data/adb/pif.prop ]; then
-        cp -f "$SRC" /data/adb/pif.prop 2>/dev/null && chmod 644 /data/adb/pif.prop 2>/dev/null
-    fi
+if [ -z "$SP" ]; then
+    SP=$(getprop ro.build.version.security_patch 2>/dev/null)
+    command -v pr_dot >/dev/null 2>&1 && SP=$(pr_dot "$SP" 2>/dev/null)
 fi
+[ -n "$SP" ] || exit 1
+DOT="$SP"
 
-# normalise: RAW = 8 digits, DOT = YYYY-MM-DD, PACKED = YYYYMMDD
-RAW=$(echo "$SP" | tr -cd '0-9')
-[ ${#RAW} -ne 8 ] && exit 1
-PACKED="$RAW"
-DOT="$(echo "$RAW" | cut -c1-4)-$(echo "$RAW" | cut -c5-6)-$(echo "$RAW" | cut -c7-8)"
-
-# The attested patch is the ACTIVE FINGERPRINT's own SECURITY_PATCH (DOT, read
-# from the pif above). It is NOT bumped to the current month — a Pixel
-# fingerprint claims a specific patch, and pushing past it makes the props and
-# the attestation disagree and drops STRONG. Per-partition manual overrides from
-# the WebUI (System / Vendor / Boot, empty = the fingerprint date) sit on top.
-SYS="$DOT"; VEN="$DOT"; BOOT="$DOT"
-MAN_SYS=""; MAN_VEN=""; MAN_BOOT=""; MAN_ALL=""
-if [ -f "$MODPATH/patch_resolve.sh" ]; then
-    . "$MODPATH/patch_resolve.sh"
-    if command -v as_get >/dev/null 2>&1; then
-        MAN_SYS=$(as_get patch_system); MAN_VEN=$(as_get patch_vendor); MAN_BOOT=$(as_get patch_boot); MAN_ALL=$(as_get patch_all)
-        if safe_patch_ok; then
-            [ -n "$MAN_SYS" ] && MAN_SYS=$(safe_patch_clamp "$MAN_SYS")
-            [ -n "$MAN_VEN" ] && MAN_VEN=$(safe_patch_clamp "$MAN_VEN")
-            [ -n "$MAN_BOOT" ] && MAN_BOOT=$(safe_patch_clamp "$MAN_BOOT")
-            [ -n "$MAN_ALL" ] && MAN_ALL=$(safe_patch_clamp "$MAN_ALL")
-        fi
-        # Global override (TrickyAddon `all=`): a partition with no manual
-        # value falls back to patch_all before the fingerprint date.
-        [ -z "$MAN_SYS" ] && MAN_SYS="$MAN_ALL"
-        [ -z "$MAN_VEN" ] && MAN_VEN="$MAN_ALL"
-        [ -z "$MAN_BOOT" ] && MAN_BOOT="$MAN_ALL"
-    fi
-    SYS=$(pr_partition "$MAN_SYS" "$DOT")
-    VEN=$(pr_partition "$MAN_VEN" "$DOT")
-    BOOT=$(pr_partition "$MAN_BOOT" "$DOT")
+# Resolve each partition with the shared helper.
+if command -v pr_patch_resolve >/dev/null 2>&1; then
+    SYS=$(pr_patch_resolve system "$DOT")
+    VEN=$(pr_patch_resolve vendor "$DOT")
+    BOOT=$(pr_patch_resolve boot "$DOT")
+else
+    SYS="$DOT"; VEN="$DOT"; BOOT="$DOT"
 fi
 
 mkdir -p "$CONFIG_DIR"
 
-# --- 1. TEE attestation patch level (TrickyStore / TEESimulator-RS) --------
-# TrickyStore's security_patch.txt accepts per-partition keys (system/boot/vendor,
-# dotted). Written per-partition so a manual override for one lands exactly; with
-# no override all three carry the single auto date.
+# --- 1. TEE attestation patch levels (TrickyStore / TEESimulator-RS) --------
 printf 'system=%s\nvendor=%s\nboot=%s\n' "$SYS" "$VEN" "$BOOT" > "$CONFIG_DIR/security_patch.txt"
 
-# --- 2. PIF wildcard prop: spoof ro.build/ro.vendor/ro.system .security_patch
+# --- 2. PIF wildcard prop: spoof ro.*.security_patch to the system date ----
 # A single `*.security_patch=<date>` line makes PIF's zygisk hook report the
-# patch to every app (this is what GMS / Play Integrity reads). It is one value,
-# so use the system date.
-for pf in "$MODPATH/custom.pif.prop" "$CONFIG_DIR/custom.pif.prop"; do
+# patch to every app (this is what GMS / Play Integrity reads).
+for pf in "$MODPATH/custom.pif.prop" "$MODPATH/pif.prop" \
+          "$CONFIG_DIR/custom.pif.prop" "$CONFIG_DIR/pif.prop"; do
     [ -f "$pf" ] || continue
     if grep -qE '^[#]?\*\.security_patch=' "$pf"; then
         sed -i "s|^[#]\?\*\.security_patch=.*|*.security_patch=$SYS|" "$pf"
@@ -135,28 +84,37 @@ for pf in "$MODPATH/custom.pif.prop" "$CONFIG_DIR/custom.pif.prop"; do
     fi
 done
 
-# --- 3. real system props (boot only, needs resetprop) --------------------
-# What every app that PIF does NOT hook reads: Build.VERSION.SECURITY_PATCH,
-# getprop. Writing these device-wide freezes the date Settings shows (it stops
-# following an OTA) and can diverge from the device's real patch, which on custom
-# ROMs is exactly the "patch date never updates" complaint. It is NOT needed for
-# a STRONG verdict: Play Integrity reads the patch through the PIF hook
-# (*.security_patch, step 2) and the TEE attestation (security_patch.txt, step 1),
-# both of which already follow the fingerprint. So this is OPT-IN (default off):
-# spoof_patch_props=1 in alwaysstrong/config (Advanced -> Spoof security patch)
-# rewrites the props to the attested date for the few third-party key-attestation
-# checkers that compare the two; off keeps the device's real date.
-_wp() {   # _wp PROP VALUE — set the prop to VALUE exactly (the attested date)
+# --- 3. TEESimulator-RS global PIF copy ------------------------------------
+# Teesimulator's PatchLevelManager watches /data/adb/pif.prop. Keep it equal to
+# the active pif (with the wildcard just refreshed). On the other engines this
+# would just be a stray world-readable copy, so clear any stale one.
+if grep -q '^ATTEST=tee$' "$MODPATH/attest.sh" 2>/dev/null; then
+    if [ -n "$SRC" ] && [ "$SRC" != "/data/adb/pif.prop" ]; then
+        cp -f "$SRC" /data/adb/pif.prop 2>/dev/null && chmod 644 /data/adb/pif.prop 2>/dev/null
+    else
+        rm -f /data/adb/pif.prop 2>/dev/null
+    fi
+else
+    rm -f /data/adb/pif.prop 2>/dev/null
+fi
+
+# --- 4. real system/vendor props (boot only, needs resetprop) --------------
+# property_spoof.sh sets these too; doing it here keeps Action/import/doctor
+# paths consistent when only sync_patch runs. Boot has no Android property.
+_wp() {   # _wp PROP VALUE — set the prop to VALUE exactly
     _p="$1"; _v="$2"
     cur=$(resetprop "$_p" 2>/dev/null)
     [ -n "$cur" ] || return 0
     [ "$cur" = "$_v" ] || resetprop -n "$_p" "$_v"
 }
-if [ "$MODE" = "boot" ] && as_on spoof_patch_props && \
-   command -v resetprop >/dev/null 2>&1; then
-    _wp ro.build.version.security_patch        "$SYS"
-    _wp ro.vendor.build.security_patch         "$VEN"
-    _wp ro.system.build.version.security_patch "$SYS"
+if [ "$MODE" = "boot" ] && command -v resetprop >/dev/null 2>&1; then
+    if as_on spoof_os_security_patch_level_property 2>/dev/null; then
+        _wp ro.build.version.security_patch        "$SYS"
+        _wp ro.system.build.version.security_patch "$SYS"
+    fi
+    if as_on spoof_vendor_security_patch_level_property 2>/dev/null; then
+        _wp ro.vendor.build.security_patch "$VEN"
+    fi
 fi
 
-echo "$DOT"
+echo "$SYS"

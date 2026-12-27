@@ -136,7 +136,10 @@ engine_enforce_spoof() {
     _sed=${SED_I:-sed -i}
     _script=""
     for _kv in $_kvs; do
-        _script="$_script -e s|^${_kv%=*}=.*|${_kv%=*}=${_kv#*=}|"
+        # spoof.conf can be hand-edited: escape sed's backreference/escapes and
+        # our delimiter so a value cannot alter the sed script.
+        _sv=$(printf '%s' "${_kv#*=}" | sed 's/[\\&|]/\\&/g')
+        _script="$_script -e s|^${_kv%=*}=.*|${_kv%=*}=${_sv}|"
     done
     for _f in $(engine_pif_targets); do
         [ -f "$_f" ] || continue

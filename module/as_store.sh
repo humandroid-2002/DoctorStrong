@@ -101,27 +101,30 @@ as_killpi() {
 }
 
 # Every setting there is, in the order the config file lists them.
-AS_KEYS="auto_fp auto_keybox kb_source status_indicator status_notify rom_spoof_block spoof_patch_props
-         force_patch_props logcat_cleanup prop_unify denylist_gms auto_target hide_rom_markers
-         custom_keybox custom_pif patch_system patch_vendor patch_boot patch_all patch_pin safe_patch boot_hash
-         interval_sec check_mode"
+AS_KEYS="auto_fp auto_keybox kb_source status_indicator status_notify rom_spoof_block
+         spoof_system_properties spoof_os_security_patch_level_property
+         spoof_vendor_security_patch_level_property spoof_boot_security_patch_level_property
+         system_patch_mode system_patch_date vendor_patch_mode vendor_patch_date boot_patch_mode boot_patch_date
+         logcat_cleanup prop_unify denylist_gms auto_target hide_rom_markers
+         custom_keybox custom_pif boot_hash interval_sec check_mode"
 
 # What a setting means when nothing has been written. Everything the module does
-# on its own is on; the opt-ins are off. spoof_patch_props is opt-in: by default
-# the device keeps its real Settings / getprop patch date (Play Integrity reads
-# the patch through the PIF hook + the TEE attestation, both of which still
-# follow the fingerprint), and only a user who wants Build.VERSION.SECURITY_PATCH
-# rewritten to the attested date turns it on. safe_patch is opt-in too: clamping
-# a fingerprint's patch to the previous month can disagree with its build and
-# drop STRONG, so the fingerprint's own patch is kept unless the user enables it.
+# on its own is on; the opt-ins are off. The four property toggles are on by
+# default, like the rest of the module's own behaviour; each can be switched off
+# from the WebUI (reboot restores the real values). A stored 0 is preserved.
+# Each partition has its own mode (auto follows the active fingerprint; manual
+# uses the custom YYYY-MM-DD date) and can be enabled independently through its
+# toggle. Auto dates use day 01 of the fingerprint month for system, vendor and
+# boot (the PIF file keeps its own date); users who need a day 05 can set it in
+# Manual mode.
 as_default() {
     case "$1" in
-        auto_fp|auto_keybox|status_indicator|rom_spoof_block|logcat_cleanup|prop_unify|denylist_gms|auto_target) echo 1 ;;
-        custom_keybox|custom_pif|spoof_patch_props|force_patch_props|hide_rom_markers|status_notify|safe_patch) echo 0 ;;
+        auto_fp|auto_keybox|status_indicator|rom_spoof_block|logcat_cleanup|prop_unify|denylist_gms|auto_target|spoof_system_properties|spoof_os_security_patch_level_property|spoof_vendor_security_patch_level_property|spoof_boot_security_patch_level_property) echo 1 ;;
+        custom_keybox|custom_pif|hide_rom_markers|status_notify) echo 0 ;;
+        system_patch_mode|vendor_patch_mode|boot_patch_mode) echo auto ;;
         interval_sec) echo 3600 ;;
         check_mode) echo both ;;
         kb_source) echo repo ;;
-        patch_pin) echo "" ;;
         *) echo "" ;;
     esac
 }
@@ -480,8 +483,7 @@ as_migrate() {
     # marker present = the feature was switched OFF
     for _m in no_auto_fp:auto_fp no_auto_keybox:auto_keybox \
               no_auto_indicator:status_indicator no_rom_spoof_block:rom_spoof_block \
-              no_spoof_patch_props:spoof_patch_props no_logcat_cleanup:logcat_cleanup \
-              no_prop_unify:prop_unify; do
+              no_logcat_cleanup:logcat_cleanup no_prop_unify:prop_unify; do
         if [ -f "$_old/${_m%%:*}" ]; then
             as_set "${_m#*:}" 0
             rm -f "$_old/${_m%%:*}" 2>/dev/null
@@ -489,8 +491,7 @@ as_migrate() {
     done
 
     # marker present = the opt-in was switched ON
-    for _m in custom_keybox:custom_keybox hide_rom_markers:hide_rom_markers \
-              spoof_patch_props:force_patch_props; do
+    for _m in custom_keybox:custom_keybox hide_rom_markers:hide_rom_markers; do
         if [ -f "$_old/${_m%%:*}" ]; then
             as_set "${_m#*:}" 1
             rm -f "$_old/${_m%%:*}" 2>/dev/null
@@ -536,24 +537,14 @@ as_migrate() {
     # leftovers from older versions: locks, half-finished downloads, a probe file
     # nothing writes any more
     rm -f "$_old/.action_probe" "$_old/.keybox.sha256" "$_old/.import.pif.prop" \
-          "$_old/.ts_loop" "$_old/.teesim_loop" 2>/dev/null
+          "$_old/.ts_loop" "$_old/.teesim_loop" \
+          "$_old/no_spoof_patch_props" "$_old/spoof_patch_props" 2>/dev/null
     rm -f "$_old"/.keybox_fetch.* "$_old"/.pif_native.* "$_old"/.pif_asfetch.* \
           "$_old"/.netcheck.* 2>/dev/null
     # and from our own tmp/: the stamp an earlier build polled against, which
     # nothing reads now that the loop is told about a change instead
     rm -f "$AS_TMP/interval.stamp" "$AS_TMP/refresh.pid" \
           "$AS_TMP/ts_loop.pid" "$AS_TMP/teesim_loop.pid" 2>/dev/null
-
-    # v2.0.2: safe_patch became opt-in. Earlier installs were seeded with
-    # safe_patch=1, so reset that old default once unless the user saved an
-    # explicit pin. The marker lives in state so a later explicit opt-in is
-    # never reverted on boot.
-    if [ "$(st_get safe_patch_default_v2)" != "1" ]; then
-        if [ "$(_kv_get "$AS_CONF" safe_patch)" = "1" ] && [ -z "$(_kv_get "$AS_CONF" patch_pin)" ]; then
-            _kv_set "$AS_CONF" safe_patch 0
-        fi
-        st_set safe_patch_default_v2 1
-    fi
 
     as_seed
     unset _old _m _f _s _l

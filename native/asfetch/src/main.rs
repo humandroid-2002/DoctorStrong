@@ -12,9 +12,11 @@
 // used if no IPv4 address connects within a short grace window, because on some
 // carriers the IPv6 handshake completes (a middlebox answers the SYN) but no data
 // ever flows. If the request then dies on the chosen socket, it is retried once
-// over the other address family; main() also retries once on the opposite scheme
-// (https <-> http) for transport failures. A process-wide deadline ends the run
-// no matter what, so a shell caller can never wait on this forever.
+// over the other address family; main() also retries once by upgrading http://
+// to https:// for transport failures (it never downgrades https:// to http://,
+// and an HTTPS request refuses a redirect to a plaintext URL). A process-wide
+// deadline ends the run no matter what, so a shell caller can never wait on
+// this forever.
 //
 // Usage:  asfetch URL [-o|-O FILE] [-A USER_AGENT] [-H "Key: Value"]... [-T SECONDS]
 //   no -o  -> body is written to stdout
@@ -278,8 +280,11 @@ fn dechunk(body: &[u8]) -> Vec<u8> {
 
 // Resolve a redirect Location against the current URL.
 fn redirect_target(cur: &Url, loc: &str) -> Option<String> {
-    if loc.starts_with("http://") || loc.starts_with("https://") {
+    if loc.starts_with("https://") {
         Some(loc.to_string())
+    } else if loc.starts_with("http://") {
+        // Never let an HTTPS request be downgraded to plaintext by a redirect.
+        if cur.https { None } else { Some(loc.to_string()) }
     } else if let Some(rest) = loc.strip_prefix('/') {
         let scheme = if cur.https { "https" } else { "http" };
         Some(format!("{scheme}://{}:{}/{rest}", cur.host, cur.port))
@@ -288,13 +293,11 @@ fn redirect_target(cur: &Url, loc: &str) -> Option<String> {
     }
 }
 
-// Swap a URL's scheme (https <-> http) for the one-shot retry in main(): some
-// networks/devices break one scheme (TLS MITM, a blocked :443, an http-only
-// captive relay) while the other works. Returns None for a scheme-less URL.
+// Upgrade an http:// URL to https:// for the one-shot retry in main(). Never
+// downgrade https:// to http://: a transport failure on an HTTPS endpoint must
+// not turn into a plaintext request an attacker can answer.
 fn swap_scheme(u: &str) -> Option<String> {
-    if let Some(rest) = u.strip_prefix("https://") {
-        Some(format!("http://{rest}"))
-    } else if let Some(rest) = u.strip_prefix("http://") {
+    if let Some(rest) = u.strip_prefix("http://") {
         Some(format!("https://{rest}"))
     } else {
         None
@@ -575,17 +578,16 @@ fn main() {
 
     let body = match fetch_inner(&url, &ua, &headers, Duration::from_secs(timeout)) {
         Ok(b) => b,
-        // A real HTTP answer (404, 500, ...) is final — the other scheme would
-        // only say the same thing slower.
+        // A real HTTP answer (404, 500, ...) is final — retrying the other
+        // scheme would only say the same thing slower (or downgrade it).
         Err(Fail::Http(e)) => {
             eprintln!("asfetch: {url}: {e}");
             exit(1);
         }
         Err(e1) => {
-            // Transport-level failure: retry once on the other scheme, with a
-            // short budget so the retry can never double the caller's wait. A
-            // device that can reach the mirror over http but not https (or
-            // vice-versa) still gets the keybox.
+            // Transport-level failure: retry ONCE only to upgrade an http:// URL
+            // to https://, with a short budget so the retry can never double the
+            // caller's wait. An https:// request is never downgraded.
             let e1 = e1.msg();
             let retry_t = Duration::from_secs(std::cmp::min(timeout, 10));
             match swap_scheme(&url) {

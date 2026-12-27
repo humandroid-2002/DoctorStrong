@@ -12,7 +12,7 @@
 #   2  no change (already up to date)
 #   1  fetch / verify failed (existing keybox preserved)
 
-BASE_URL="${KEYBOX_BASE_URL:-http://evoker.qzz.io}"
+BASE_URL="${KEYBOX_BASE_URL:-https://evoker.qzz.io}"
 KEY_URL="$BASE_URL/key"
 
 CONFIG_DIR=/data/adb/tricky_store

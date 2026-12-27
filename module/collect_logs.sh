@@ -6,8 +6,9 @@
 # keys) — only its name, size, hash and shape. The spoofed Pixel fingerprint IS
 # included: it is fake by design and is exactly what a support request needs.
 # Nothing here reads the serial, IMEI, Android ID or accounts; the teesim
-# config.json identity fields are redacted. What the bundle does reveal is the
-# list of targeted apps (target.txt), i.e. which banking apps are installed.
+# config identity fields are redacted, and target.txt is reported as a count
+# only (never its package names), so a shared bundle does not reveal which
+# banking apps are installed.
 #
 # Run it three ways:
 #   - the "Collect logs" button in the WebUI (KSU / APatch / the standalone app)
@@ -25,7 +26,7 @@ MODDIR=$(cd "${0%/*}" 2>/dev/null && pwd)
 [ -f "$MODDIR/module.prop" ] || MODDIR=/data/adb/modules/tricky_store
 CFG=/data/adb/tricky_store
 [ -f "$MODDIR/as_store.sh" ] && . "$MODDIR/as_store.sh"
-KEY_HOST="${KEYBOX_BASE_URL:-http://evoker.qzz.io}"
+KEY_HOST="${KEYBOX_BASE_URL:-https://evoker.qzz.io}"
 
 # Timestamped filename so repeated collections don't overwrite each other. If
 # date is somehow unavailable, fall back to a fixed name. /sdcard can be
@@ -235,7 +236,8 @@ sec "Security patch coherence (DEVICE-but-not-STRONG cause #1)"
 echo "security_patch.txt: $(cat "$CFG/security_patch.txt" 2>/dev/null || echo MISSING)"
 echo "fingerprint SECURITY_PATCH: $([ -n "$ZP" ] && sed -n 's/^SECURITY_PATCH=//p' "$ZP" | head -1)"
 props ro.build.version.security_patch ro.vendor.build.security_patch ro.system.build.version.security_patch
-echo "spoof patch props: $(as_on spoof_patch_props && echo on || echo 'OFF (user opt-out)')"
+echo "property spoofing: system=$(as_on spoof_system_properties && echo on || echo off) os_patch=$(as_on spoof_os_security_patch_level_property && echo on || echo off) vendor_patch=$(as_on spoof_vendor_security_patch_level_property && echo on || echo off) boot_patch=$(as_on spoof_boot_security_patch_level_property && echo on || echo off)"
+echo "patch config: system=$(as_get system_patch_mode 2>/dev/null || echo auto)/$(as_get system_patch_date 2>/dev/null || true) vendor=$(as_get vendor_patch_mode 2>/dev/null || echo auto)/$(as_get vendor_patch_date 2>/dev/null || true) boot=$(as_get boot_patch_mode 2>/dev/null || echo auto)/$(as_get boot_patch_date 2>/dev/null || true)"
 
 sec "Keybox (metadata only — contents withheld)"
 KB="$CFG/keybox.xml"
@@ -256,13 +258,12 @@ else
     echo "no keybox.xml present"
 fi
 
-sec "Target list (count + first 15)"
+sec "Target list (counts only — package names withheld)"
 if [ -s "$CFG/target.txt" ]; then
     echo "apps: $(grep -cvE '^[[:space:]]*$' "$CFG/target.txt")"
-    grep -vE '^[[:space:]]*$' "$CFG/target.txt" | head -15
     # build_target_txt.sh forces these three; missing = the keybox never applies to GMS.
-    echo "--- Play Integrity core entries"
-    grep -nE '^(com\.google\.android\.gms|com\.android\.vending|com\.google\.android\.gsf)' "$CFG/target.txt" || echo "GMS/Vending/GSF NOT in target.txt"
+    grep -qE '^(com\.google\.android\.gms|com\.android\.vending|com\.google\.android\.gsf)' "$CFG/target.txt" \
+        && echo "GMS/Vending/GSF present: yes" || echo "GMS/Vending/GSF present: NO"
     echo "per-app keybox sections: $(grep -c '^\[' "$CFG/target.txt")"
 else
     echo "no target.txt"
@@ -351,7 +352,7 @@ echo ""
 echo "===== end ====="
 } > "$OUT" 2>&1
 
-chmod 664 "$OUT" 2>/dev/null
+chmod 600 "$OUT" 2>/dev/null
 # leave a pointer to the newest log so the WebUI can launch this detached (no UI
 # freeze) and poll for the path instead of waiting on the whole run.
 st_set last_log "$OUT"

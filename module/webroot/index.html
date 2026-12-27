@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-accent="green">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>DoctorStrong</title>
 <meta name="color-scheme" content="dark light">
-<script>try{var t=localStorage.getItem("theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<script>try{var d=document.documentElement,t=localStorage.getItem("theme");if(t==="dark"||t==="light")d.setAttribute("data-theme",t);var a=localStorage.getItem("as_accent");if(["green","blue","purple","orange","red"].indexOf(a)>-1)d.setAttribute("data-accent",a)}catch(e){}</script>
 <style>
 /* Material 3 Expressive · DoctorStrong
    Warm cream surfaces, deep-green outlines, hard offset shadows, tonal
@@ -106,6 +106,42 @@
   --modal-bg:rgba(1,8,5,.62);
   --input-bg:#10231d;
   color-scheme:dark;
+}
+:root[data-accent="blue"]{
+  --accent:#1b5fd6; --a-soft:#dbeaff; --accent-ink:#fffdf8; --accent-sh:#0c2e74; --btn-bg:#103f6e; --btn-ink:#f4fbff; --btn-sh:#ff9a76; --nav-active:#b6e2ff; --nav-active-bd:#0e3654; --nav-active-ink:#082c47; --nav-active-sh:#ff9a76; --dot:#163a5c; --glow1:rgba(169,219,255,.5); --glow2:rgba(255,196,159,.46); --glow3:rgba(188,204,255,.4); --hl:#1b5fd6; --sw-on:#1b5fd6; --sw-on-bd:#0c2e74; --dot-on:#1b5fd6; --hero-bg:#b6e2ff; --hero-ink:#082c47; --hero-sub:#245a80; --hero-bd:#0e3654; --hero-sh:#0e3654; --hero-core:#0f3d66; --hero-core-ink:#c8edff; --hero-chip:rgba(255,253,246,.84); --hero-chip-bd:#2e6a99; --hero-glow:rgba(255,226,184,.66); --hero-shape:rgba(255,247,226,.52); --bloom-a:#c7ecff; --bloom-b:#8ed2ff; --bloom-c:#98b8ff; --bloom-d:#ffc3a5; --bloom-shadow:#0f3d66; --brand-bg:#0f3659; --brand-ink:#9cd6ff; --spark-fill:#ffb168; --spark-stroke:#0e3654;
+}
+@media (prefers-color-scheme:dark){:root[data-accent="blue"]:not([data-theme="light"]){
+  --accent:#6fa9ff; --a-soft:#132b4a; --accent-ink:#041a33; --accent-sh:#020b18; --btn-bg:#a3d8ff; --btn-ink:#06233d; --btn-sh:#ff9a76; --nav-active:#a3d8ff; --nav-active-bd:#0b2d4a; --nav-active-ink:#06233d; --nav-active-sh:#ff9a76; --dot:#8dcaff; --glow1:rgba(80,170,240,.14); --glow2:rgba(255,150,110,.11); --glow3:rgba(120,160,255,.13); --hl:#6fa9ff; --sw-on:#6fa9ff; --sw-on-bd:#020b18; --dot-on:#6fa9ff;
+}}
+:root[data-accent="blue"][data-theme="dark"]{
+  --accent:#6fa9ff; --a-soft:#132b4a; --accent-ink:#041a33; --accent-sh:#020b18; --btn-bg:#a3d8ff; --btn-ink:#06233d; --btn-sh:#ff9a76; --nav-active:#a3d8ff; --nav-active-bd:#0b2d4a; --nav-active-ink:#06233d; --nav-active-sh:#ff9a76; --dot:#8dcaff; --glow1:rgba(80,170,240,.14); --glow2:rgba(255,150,110,.11); --glow3:rgba(120,160,255,.13); --hl:#6fa9ff; --sw-on:#6fa9ff; --sw-on-bd:#020b18; --dot-on:#6fa9ff;
+}
+:root[data-accent="purple"]{
+  --accent:#6a3fd4; --a-soft:#ece5ff; --accent-ink:#fffdf8; --accent-sh:#3a1e85; --btn-bg:#43246f; --btn-ink:#fbf5ff; --btn-sh:#ffc46b; --nav-active:#ddceff; --nav-active-bd:#38205c; --nav-active-ink:#2a1648; --nav-active-sh:#ffc46b; --dot:#2f2250; --glow1:rgba(207,188,255,.5); --glow2:rgba(255,196,159,.46); --glow3:rgba(180,220,255,.42); --hl:#6a3fd4; --sw-on:#6a3fd4; --sw-on-bd:#3a1e85; --dot-on:#6a3fd4; --hero-bg:#ddceff; --hero-ink:#2a1648; --hero-sub:#5d3e8f; --hero-bd:#38205c; --hero-sh:#38205c; --hero-core:#422469; --hero-core-ink:#ebdfff; --hero-chip:rgba(255,253,246,.84); --hero-chip-bd:#6f4da0; --hero-glow:rgba(255,214,190,.66); --hero-shape:rgba(255,247,226,.52); --bloom-a:#e9deff; --bloom-b:#c6b1ff; --bloom-c:#ffaad8; --bloom-d:#ffd79b; --bloom-shadow:#422469; --brand-bg:#38205c; --brand-ink:#dac7ff; --spark-fill:#ffc266; --spark-stroke:#38205c;
+}
+@media (prefers-color-scheme:dark){:root[data-accent="purple"]:not([data-theme="light"]){
+  --accent:#b39cff; --a-soft:#2b2148; --accent-ink:#1a1038; --accent-sh:#0d071a; --btn-bg:#d9c8ff; --btn-ink:#27124c; --btn-sh:#ffc46b; --nav-active:#d9c8ff; --nav-active-bd:#2c1a52; --nav-active-ink:#27124c; --nav-active-sh:#ffc46b; --dot:#b9a5ff; --glow1:rgba(150,120,255,.16); --glow2:rgba(255,150,170,.11); --glow3:rgba(110,170,255,.12); --hl:#b39cff; --sw-on:#b39cff; --sw-on-bd:#0d071a; --dot-on:#b39cff;
+}}
+:root[data-accent="purple"][data-theme="dark"]{
+  --accent:#b39cff; --a-soft:#2b2148; --accent-ink:#1a1038; --accent-sh:#0d071a; --btn-bg:#d9c8ff; --btn-ink:#27124c; --btn-sh:#ffc46b; --nav-active:#d9c8ff; --nav-active-bd:#2c1a52; --nav-active-ink:#27124c; --nav-active-sh:#ffc46b; --dot:#b9a5ff; --glow1:rgba(150,120,255,.16); --glow2:rgba(255,150,170,.11); --glow3:rgba(110,170,255,.12); --hl:#b39cff; --sw-on:#b39cff; --sw-on-bd:#0d071a; --dot-on:#b39cff;
+}
+:root[data-accent="orange"]{
+  --accent:#b85f00; --a-soft:#ffe6cc; --accent-ink:#fffdf8; --accent-sh:#6b3700; --btn-bg:#7a3f08; --btn-ink:#fff9f0; --btn-sh:#2f9482; --nav-active:#ffd4aa; --nav-active-bd:#653c12; --nav-active-ink:#4a2708; --nav-active-sh:#2f9482; --dot:#4b2e12; --glow1:rgba(255,208,158,.55); --glow2:rgba(188,235,255,.42); --glow3:rgba(255,236,176,.4); --hl:#b85f00; --sw-on:#b85f00; --sw-on-bd:#6b3700; --dot-on:#b85f00; --hero-bg:#ffd4aa; --hero-ink:#4a2708; --hero-sub:#885322; --hero-bd:#653c12; --hero-sh:#653c12; --hero-core:#6e3d0c; --hero-core-ink:#ffe5c0; --hero-chip:rgba(255,253,246,.86); --hero-chip-bd:#a36a2e; --hero-glow:rgba(188,235,255,.7); --hero-shape:rgba(255,247,226,.5); --bloom-a:#ffe4c2; --bloom-b:#ffc58f; --bloom-c:#ffb18d; --bloom-d:#ffe68f; --bloom-shadow:#6e3d0c; --brand-bg:#6e3d0c; --brand-ink:#ffe0b8; --spark-fill:#5fd6c4; --spark-stroke:#653c12;
+}
+@media (prefers-color-scheme:dark){:root[data-accent="orange"]:not([data-theme="light"]){
+  --accent:#ffb35c; --a-soft:#3e2c16; --accent-ink:#3a2005; --accent-sh:#120a02; --btn-bg:#ffd09a; --btn-ink:#451f02; --btn-sh:#48b3a0; --nav-active:#ffd09a; --nav-active-bd:#4b2a09; --nav-active-ink:#451f02; --nav-active-sh:#48b3a0; --dot:#ffc27a; --glow1:rgba(255,160,80,.14); --glow2:rgba(120,200,190,.10); --glow3:rgba(255,210,120,.10); --hl:#ffb35c; --sw-on:#ffb35c; --sw-on-bd:#120a02; --dot-on:#ffb35c;
+}}
+:root[data-accent="orange"][data-theme="dark"]{
+  --accent:#ffb35c; --a-soft:#3e2c16; --accent-ink:#3a2005; --accent-sh:#120a02; --btn-bg:#ffd09a; --btn-ink:#451f02; --btn-sh:#48b3a0; --nav-active:#ffd09a; --nav-active-bd:#4b2a09; --nav-active-ink:#451f02; --nav-active-sh:#48b3a0; --dot:#ffc27a; --glow1:rgba(255,160,80,.14); --glow2:rgba(120,200,190,.10); --glow3:rgba(255,210,120,.10); --hl:#ffb35c; --sw-on:#ffb35c; --sw-on-bd:#120a02; --dot-on:#ffb35c;
+}
+:root[data-accent="red"]{
+  --accent:#c8383f; --a-soft:#ffe1e1; --accent-ink:#fffdf8; --accent-sh:#711820; --btn-bg:#7d1d29; --btn-ink:#fff7f7; --btn-sh:#dda53d; --nav-active:#ffd0cf; --nav-active-bd:#6b1e27; --nav-active-ink:#4c1218; --nav-active-sh:#dda53d; --dot:#4f1a20; --glow1:rgba(255,195,195,.52); --glow2:rgba(255,214,160,.42); --glow3:rgba(220,200,255,.35); --hl:#c8383f; --sw-on:#c8383f; --sw-on-bd:#711820; --dot-on:#c8383f; --hero-bg:#ffd0cf; --hero-ink:#4c1218; --hero-sub:#873a42; --hero-bd:#6b1e27; --hero-sh:#6b1e27; --hero-core:#731d28; --hero-core-ink:#ffe1e3; --hero-chip:rgba(255,253,246,.86); --hero-chip-bd:#aa4854; --hero-glow:rgba(255,227,180,.66); --hero-shape:rgba(255,247,226,.52); --bloom-a:#ffe0e4; --bloom-b:#ffb8c0; --bloom-c:#ff9d8f; --bloom-d:#ffd18a; --bloom-shadow:#731d28; --brand-bg:#6b1e27; --brand-ink:#ffd3d5; --spark-fill:#ffd36a; --spark-stroke:#6b1e27;
+}
+@media (prefers-color-scheme:dark){:root[data-accent="red"]:not([data-theme="light"]){
+  --accent:#ff8b8e; --a-soft:#3d1c1f; --accent-ink:#3b0d10; --accent-sh:#140405; --btn-bg:#ffb9bc; --btn-ink:#450d12; --btn-sh:#e6aa47; --nav-active:#ffb9bc; --nav-active-bd:#4c1319; --nav-active-ink:#450d12; --nav-active-sh:#e6aa47; --dot:#ff9da2; --glow1:rgba(255,100,110,.14); --glow2:rgba(255,180,100,.10); --glow3:rgba(160,140,255,.10); --hl:#ff8b8e; --sw-on:#ff8b8e; --sw-on-bd:#140405; --dot-on:#ff8b8e;
+}}
+:root[data-accent="red"][data-theme="dark"]{
+  --accent:#ff8b8e; --a-soft:#3d1c1f; --accent-ink:#3b0d10; --accent-sh:#140405; --btn-bg:#ffb9bc; --btn-ink:#450d12; --btn-sh:#e6aa47; --nav-active:#ffb9bc; --nav-active-bd:#4c1319; --nav-active-ink:#450d12; --nav-active-sh:#e6aa47; --dot:#ff9da2; --glow1:rgba(255,100,110,.14); --glow2:rgba(255,180,100,.10); --glow3:rgba(160,140,255,.10); --hl:#ff8b8e; --sw-on:#ff8b8e; --sw-on-bd:#140405; --dot-on:#ff8b8e;
 }
 
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -357,7 +393,6 @@ section[hidden]{display:none}
   background:var(--modal-bg);opacity:0;pointer-events:none;transition:opacity .2s;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
 .modal.show{opacity:1;pointer-events:auto}
 .modal[hidden]{display:none}
-#patchModal{z-index:70}
 .dialog{width:100%;max-width:460px;max-height:84vh;background:var(--card);border:2px solid var(--card-bd);border-radius:30px;overflow:hidden;
   display:flex;flex-direction:column;box-shadow:0 6px 0 var(--card-sh),0 26px 64px rgba(0,0,0,.34);transform:scale(.93);opacity:0;
   transition:transform .24s cubic-bezier(.3,.8,.3,1),opacity .2s}
@@ -401,15 +436,25 @@ section[hidden]{display:none}
 .sd{margin:0 4px 10px;color:var(--sub);font-size:11.5px;font-weight:600;line-height:1.5}
 .inp,.pin-inp{background:var(--field);border:1.5px solid var(--field-bd);color:var(--ink);font:inherit;font-weight:700;font-size:13px;border-radius:12px;padding:9px 11px;width:132px;text-align:center;font-variant-numeric:tabular-nums;outline:0;transition:border-color .15s,background .15s}
 .inp:focus,.pin-inp:focus{border-color:var(--accent);background:var(--card)}
-#patchModes{flex-wrap:wrap;justify-content:flex-end;max-width:62%}
-#patchModes .pill{padding:6px 9px;font-size:10.5px;border-radius:11px}
+#patchEditModes{display:flex;gap:8px;flex-shrink:0}
+#patchEditModes .pill{padding:6px 12px;font-size:11px;border-radius:12px}
 .logview{margin:0;background:var(--field);border:1.5px solid var(--field-bd);border-radius:18px;padding:12px;font-family:"Fira Code",ui-monospace,Menlo,monospace;font-size:10.5px;line-height:1.5;color:var(--ink);white-space:pre-wrap;word-break:break-word;max-height:50vh;overflow:auto;-webkit-user-select:text;user-select:text}
 .logtabs{display:flex;gap:7px;flex-wrap:wrap;margin:0 2px 10px}
 .logtabs .pill{padding:7px 11px;font-size:11px}
 .accsw{display:flex;gap:7px;align-items:center;flex-shrink:0}
 .accdot{position:relative;width:28px;height:28px;border-radius:50%;border:2.5px solid var(--card);background:linear-gradient(145deg,var(--c2),var(--c) 58%);box-shadow:0 0 0 1.5px var(--line),inset 0 1px 0 rgba(255,255,255,.35);cursor:pointer;padding:0;transition:transform .16s cubic-bezier(.34,1.5,.6,1),box-shadow .18s}
-.accdot.on{transform:scale(1.06);box-shadow:0 0 0 2px var(--card),0 0 0 3.5px var(--ink)}
-.accdot.on::after{content:"";position:absolute;left:50%;top:47%;width:8px;height:4.5px;border-left:2px solid #fff;border-bottom:2px solid #fff;transform:translate(-50%,-50%) rotate(-45deg);filter:drop-shadow(0 1px 1px rgba(0,0,0,.45))}
+.accdot.on,
+:root[data-accent="green"] .accdot[data-acc="green"],
+:root[data-accent="blue"] .accdot[data-acc="blue"],
+:root[data-accent="purple"] .accdot[data-acc="purple"],
+:root[data-accent="orange"] .accdot[data-acc="orange"],
+:root[data-accent="red"] .accdot[data-acc="red"]{transform:scale(1.06);box-shadow:0 0 0 2px var(--card),0 0 0 3.5px var(--ink)}
+.accdot.on::after,
+:root[data-accent="green"] .accdot[data-acc="green"]::after,
+:root[data-accent="blue"] .accdot[data-acc="blue"]::after,
+:root[data-accent="purple"] .accdot[data-acc="purple"]::after,
+:root[data-accent="orange"] .accdot[data-acc="orange"]::after,
+:root[data-accent="red"] .accdot[data-acc="red"]::after{content:"";position:absolute;left:50%;top:47%;width:8px;height:4.5px;border-left:2px solid #fff;border-bottom:2px solid #fff;transform:translate(-50%,-50%) rotate(-45deg);filter:drop-shadow(0 1px 1px rgba(0,0,0,.45))}
 .accdot:active{transform:scale(.9)}
 #kbRepoOverlay{position:fixed;inset:0;z-index:80;background:var(--bg);display:none;flex-direction:column}
 #kbRepoOverlay iframe{flex:1;width:100%;min-height:0;border:0}
@@ -657,11 +702,6 @@ section[hidden]{display:none}
           <div class="txt"><div class="h" data-i="at_t">Auto targeting</div><div class="s" data-i="at_s">Add newly installed apps to the target list automatically</div></div>
           <label class="sw"><input type="checkbox" checked><span class="sl"></span></label>
         </div>
-        <div class="row tap" id="patchRow">
-          <div class="ic red"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.5 3.5 8.5 8 9 4.5-.5 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></div>
-          <div class="txt"><div class="h" data-i="patch">Security patch</div><div class="s" id="patchRowSub">Auto</div></div>
-          <span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
-        </div>
         <div class="row tap" id="bootHashRow">
           <div class="ic slate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 7 20M17 4l-2 16M4 9h17M3 15h17"/></svg></div>
           <div class="txt"><div class="h" data-i="boothash_t">Boot hash</div><div class="s" id="bootHashSub" data-i="boothash_auto">Auto (from vbmeta partition)</div></div>
@@ -678,7 +718,7 @@ section[hidden]{display:none}
           <span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
         </div>
         <div class="row"><div class="txt"><div class="h" data-i="accent_t">Accent color</div></div><div class="accsw" id="accSwatches">
-          <button class="accdot on" data-acc="green" style="--c:#0f7a5c;--c2:#77e7b6" aria-label="Green" aria-pressed="true"></button>
+          <button class="accdot" data-acc="green" style="--c:#0f7a5c;--c2:#77e7b6" aria-label="Green" aria-pressed="false"></button>
           <button class="accdot" data-acc="blue" style="--c:#1b5fd6;--c2:#7cc0ff" aria-label="Blue" aria-pressed="false"></button>
           <button class="accdot" data-acc="purple" style="--c:#6a3fd4;--c2:#c2a8ff" aria-label="Purple" aria-pressed="false"></button>
           <button class="accdot" data-acc="orange" style="--c:#b85f00;--c2:#ffc27a" aria-label="Orange" aria-pressed="false"></button>
@@ -715,6 +755,32 @@ section[hidden]{display:none}
         <div class="flag" data-k="spoofvendingfinger"><code>spoofVendingFinger</code><label class="sw"><input type="checkbox"><span class="sl"></span></label></div>
         <div class="flag" data-k="spoofsignature"><code>spoofSignature</code><label class="sw"><input type="checkbox"><span class="sl"></span></label></div>
         <div class="flag" data-k="spoofvendingsdk"><code>spoofVendingSdk</code><label class="sw"><input type="checkbox"><span class="sl"></span></label></div>
+      </div></div>
+
+      <div class="grp" id="propSpoofGrp"><div class="lbl" data-i="prop_spoof">Property spoofing</div><div class="card">
+        <div class="row" data-k="spoof system properties">
+          <div class="ic teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></div>
+          <div class="txt"><div class="h" data-i="psp_t">Spoof build &amp; boot props</div><div class="s" data-i="psp_s">Build, verified boot &amp; debug props; does not touch security_patch.txt</div></div>
+          <label class="sw"><input type="checkbox" checked><span class="sl"></span></label>
+        </div>
+        <div class="row tap prop-patch" data-k="spoof os security patch level property" data-part="system">
+          <div class="ic indigo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></div>
+          <div class="txt"><div class="h" data-i="psp_os_t">Spoof system security patch</div><div class="s" data-i="psp_os_s">security_patch.txt: system · ro.build.version.security_patch</div></div>
+          <span class="val" id="systemPatchVal">Auto</span>
+          <label class="sw"><input type="checkbox" checked><span class="sl"></span></label>
+        </div>
+        <div class="row tap prop-patch" data-k="spoof vendor security patch level property" data-part="vendor">
+          <div class="ic orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></svg></div>
+          <div class="txt"><div class="h" data-i="psp_vendor_t">Spoof vendor security patch</div><div class="s" data-i="psp_vendor_s">security_patch.txt: vendor · ro.vendor.build.security_patch</div></div>
+          <span class="val" id="vendorPatchVal">Auto</span>
+          <label class="sw"><input type="checkbox" checked><span class="sl"></span></label>
+        </div>
+        <div class="row tap prop-patch" data-k="spoof boot security patch level property" data-part="boot">
+          <div class="ic red"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.5 3.5 8.5 8 9 4.5-.5 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></div>
+          <div class="txt"><div class="h" data-i="psp_boot_t">Spoof boot security patch</div><div class="s" data-i="psp_boot_s">security_patch.txt: boot · no Android property</div></div>
+          <span class="val" id="bootPatchVal">Auto</span>
+          <label class="sw"><input type="checkbox" checked><span class="sl"></span></label>
+        </div>
       </div></div>
 
       <div class="grp"><div class="lbl">ROM</div><div class="card">
@@ -773,7 +839,6 @@ section[hidden]{display:none}
         <button class="ib" id="kebab" aria-label="More"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button>
         <button class="ib" id="appsClose" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6 18 18M18 6 6 18"/></svg></button>
         <div class="menu" id="appsMenu" hidden>
-          <button data-m="patch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.5 3.5 8.5 8 9 4.5-.5 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg><span data-i="patch">Security patch</span></button>
           <button data-m="all"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg><span data-i="pak_selall">Select all</span></button>
           <button data-m="unnec"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg><span data-i="pak_unnec">Deselect unnecessary</span></button>
           <button data-m="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg><span data-i="pak_add">Add package</span></button>
@@ -830,21 +895,16 @@ section[hidden]{display:none}
     </div>
   </div>
 
-  <!-- Security patch popup (centred) -->
-  <div class="modal" id="patchModal" hidden>
+  <!-- Per-partition security patch editor -->
+  <div class="modal" id="patchEditModal" hidden>
     <div class="dialog">
-      <div class="dhead"><div class="dt" data-i="patch">Security patch</div><button class="ib" id="patchClose" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6 18 18M18 6 6 18"/></svg></button></div>
+      <div class="dhead"><div class="dt" id="patchEditTitle">Security patch</div><button class="ib" id="patchEditClose" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6 18 18M18 6 6 18"/></svg></button></div>
       <div class="dbody">
-        <p class="sd" data-i="patch_desc">The attested patch follows the fingerprint. Override a partition only if an app needs it.</p>
-        <div class="srow"><div class="nm"><span data-i="pmode_t">Mode</span><small data-i="pmode_s">Auto follows fingerprint · Safe (opt-in) clamps back one month · Pinned fixes a date</small></div><div style="display:flex;gap:8px;flex-shrink:0" id="patchModes"><button class="pill patch-mode" data-pm="auto" data-i="pm_auto">Auto</button><button class="pill patch-mode" data-pm="safe" data-i="pm_safe">Safe</button><button class="pill patch-mode" data-pm="pin" data-i="pm_pin">Pinned</button><button class="pill patch-mode" data-pm="off" data-i="pm_off">Off</button></div></div>
-        <div class="srow"><div class="nm"><span data-i="pall_t">All partitions</span><small data-i="pall_s">Global override when a partition is empty</small></div><input class="pin-inp" id="patchAllInp" style="width:118px;flex-shrink:0" inputmode="numeric" autocomplete="off" placeholder="YYYY-MM-DD"><button class="pill solid" id="patchAllBtn" data-i="pall_apply">Apply</button></div>
-        <div class="srow"><div class="nm"><span data-i="spp_t">Spoof security patch</span><small data-i="spp_s2">Set the system patch to the attested value</small></div><label class="sw"><input type="checkbox"><span class="sl"></span></label></div>
-        <div class="srow"><div class="nm"><span data-i="safe_t">Rolling safe patch (opt-in)</span><small data-i="safe_s">Lower the attested patch to the previous month, day 05. Off by default: it can mismatch newer fingerprints and drop STRONG on strict devices.</small></div><label class="sw"><input type="checkbox" id="safePatchSw"><span class="sl"></span></label></div>
-        <div class="srow"><div class="nm"><span data-i="pin_t">Pin patch date (requires Safe)</span><small data-i="pin_s">Optional YYYY-MM-DD override; saving a pin enables Safe.</small></div><input class="pin-inp" id="patchPinInp" inputmode="numeric" autocomplete="off"></div>
-        <div class="srow"><div class="nm" data-i="psys_t">System</div><input class="inp" value="" inputmode="numeric"></div>
-        <div class="srow"><div class="nm" data-i="pven_t">Vendor</div><input class="inp" value="" inputmode="numeric"></div>
-        <div class="srow"><div class="nm" data-i="pboot_t">Boot</div><input class="inp" value="" inputmode="numeric"></div>
-        <div class="srow" style="justify-content:flex-end;gap:10px;border-top:0;padding-top:16px"><button class="pill" id="patchFill" data-i="patch_fill">Fill from fingerprint</button><button class="pill solid" id="patchDone" data-i="done">Done</button></div>
+        <p class="sd" id="patchEditDesc">Choose Auto to follow the active fingerprint, or Manual to set a custom date. Switching it off restores the fingerprint date.</p>
+        <div class="srow"><div class="nm"><span data-i="psp_mode">Mode</span><small id="patchEditAuto">Auto: —</small></div><div id="patchEditModes"><button class="pill patch-edit-mode" data-pm="auto" data-i="pm_auto">Auto</button><button class="pill patch-edit-mode" data-pm="manual" data-i="pm_manual">Manual</button></div></div>
+        <div class="srow"><div class="nm"><span data-i="psp_custom_date">Custom date</span><small data-i="psp_custom_date_s">YYYY-MM-DD · used only in Manual mode</small></div><input class="pin-inp" id="patchEditDate" style="width:118px;flex-shrink:0" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="YYYY-MM-DD" spellcheck="false"></div>
+        <p class="sd" data-i="psp_save_note">Saving enables spoofing for this partition and applies the new date.</p>
+        <div class="srow" style="justify-content:flex-end;gap:10px;border-top:0;padding-top:16px"><button class="pill" id="patchEditCancel" data-i="fm_cancel">Cancel</button><button class="pill solid" id="patchEditSave" data-i="done">Done</button></div>
       </div>
     </div>
   </div>

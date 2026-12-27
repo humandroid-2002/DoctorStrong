@@ -56,38 +56,53 @@ teesim_gen_config() {
     # active pif. (No pif — a nopif/Lite line — leaves them blank, which is
     # correct: nothing spoofs Build there, so attesting the real device matches.)
     _pif=""
-    for _f in "$_md/custom.pif.prop" /data/adb/tricky_store/custom.pif.prop "$_md/pif.prop" /data/adb/tricky_store/pif.prop; do
+    for _f in "$_md/custom.pif.prop" "$_md/pif.prop" \
+              /data/adb/tricky_store/custom.pif.prop /data/adb/tricky_store/pif.prop; do
         [ -s "$_f" ] && grep -q '^FINGERPRINT=' "$_f" && { _pif="$_f"; break; }
     done
-    _pget() { [ -n "$_pif" ] && sed -n "s/^$1=//p" "$_pif" | head -1 | tr -d '\r"'; }
+    # Strip shell/JSON metacharacters ($, backtick, backslash, double quote) as
+    # well: these values are interpolated into the config heredoc below, so a
+    # crafted pif.prop must not be able to trigger command substitution or
+    # break out of its JSON string.
+    _pget() { [ -n "$_pif" ] && sed -n "s/^$1=//p" "$_pif" | head -1 | tr -d '\r"\\$`'; }
     _fp=$(_pget FINGERPRINT)
     _brand=$(_pget BRAND);   [ -z "$_brand" ] && [ -n "$_fp" ] && _brand=$(printf '%s' "$_fp" | cut -d/ -f1)
     _manu=$(_pget MANUFACTURER)
     _model=$(_pget MODEL)
     _device=$(_pget DEVICE)
     _product=$(_pget PRODUCT)
-    _patch=$(_pget SECURITY_PATCH)
-    # The attested patch is the fingerprint's own SECURITY_PATCH, stamped on all
-    # three partitions — NOT bumped to the current month (that would mismatch the
-    # Pixel fingerprint and drop STRONG), and matching what sync_patch.sh writes
-    # to the ro.*.security_patch props. The upstream "today"/"YYYY-MM-05" tokens
-    # are only a fallback when the pif carries no valid SECURITY_PATCH.
+    # The attested patch follows the same per-partition resolver as
+    # sync_patch.sh and property_spoof.sh: each partition's toggle decides
+    # whether it is overridden, Auto takes day 01 of the fingerprint month for
+    # system/vendor/boot, and Manual uses the configured custom date. Pick the first
+    # healthy PIF copy in the same active-first order sync_patch.sh uses, skip
+    # stale epoch dates, then fall back to the device's reported date and
+    # finally to TEESimulator's upstream "today" token.
     [ -f "$_md/patch_resolve.sh" ] && . "$_md/patch_resolve.sh"
-    case "$_patch" in
-        [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) _sys="$_patch" ;;
-        *) _sys="today" ;;
-    esac
-    # Per-partition manual overrides from the WebUI (System/Vendor/Boot, empty =
-    # the fingerprint date _sys). Lets the user set e.g. an older vendor patch
-    # deliberately; with nothing set all three stay identical.
-    _psys="$_sys"; _pven="$_sys"; _pboot="$_sys"
-    if command -v pr_partition >/dev/null 2>&1 && command -v as_get >/dev/null 2>&1; then
-        _allp=$(pr_partition "$(as_get patch_all)" "$_sys")
-        _psys=$(pr_partition "$(as_get patch_system)" "$_allp")
-        _pven=$(pr_partition "$(as_get patch_vendor)" "$_allp")
-        _pboot=$(pr_partition "$(as_get patch_boot)" "$_allp")
-        unset _allp
+    _patch=""
+    for _f in "$_md/custom.pif.prop" "$_md/pif.prop" \
+              /data/adb/tricky_store/custom.pif.prop /data/adb/tricky_store/pif.prop; do
+        [ -s "$_f" ] || continue
+        _pv=$(sed -n 's/^SECURITY_PATCH=//p' "$_f" | head -1 | tr -d '\r"\\$`')
+        command -v pr_dot >/dev/null 2>&1 && _pv=$(pr_dot "$_pv" 2>/dev/null)
+        [ -n "$_pv" ] || continue
+        case "$_pv" in 19[0-9][0-9]-*|20[0-1][0-9]-*) continue ;; esac
+        _patch=$_pv
+        break
+    done
+    if [ -z "$_patch" ]; then
+        _patch=$(getprop ro.build.version.security_patch 2>/dev/null)
+        command -v pr_dot >/dev/null 2>&1 && _patch=$(pr_dot "$_patch" 2>/dev/null)
     fi
+    [ -n "$_patch" ] || _patch="today"
+    _base="$_patch"
+    _psys="$_base"; _pven="$_base"; _pboot="$_base"
+    if command -v pr_patch_resolve >/dev/null 2>&1; then
+        _psys=$(pr_patch_resolve system "$_base")
+        _pven=$(pr_patch_resolve vendor "$_base")
+        _pboot=$(pr_patch_resolve boot "$_base")
+    fi
+    unset _base
 
     # --- target apps from target.txt --------------------------------------
     # target.txt is TrickyStore's format, NOT TEESimulator's. It carries syntax

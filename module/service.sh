@@ -136,6 +136,13 @@ done
 as_on hide_rom_markers && \
     resetprop --delete init.svc.vendor.lineage_health 2>/dev/null
 
+# Property spoofing (Advanced -> Property spoofing, default on).
+# Re-assert after boot_completed so OEM init/ROM code that resets these props
+# late in boot cannot win. Also handles the post-vold ro.crypto.state timing.
+if [ -f "$MODDIR/property_spoof.sh" ]; then
+    sh "$MODDIR/property_spoof.sh" late 2>/dev/null || true
+fi
+
 # ProjectInfinity-X (Android 16/17) moved its PI spoof to Settings.Secure, which
 # resetprop at post-fs-data cannot reach. Clear it now that the Settings provider
 # is up. The script self-gates on rom_spoof_block + ROM detection and backs up any
@@ -182,6 +189,11 @@ for proc in supervisor daemon aswatcher; do
     kill -9 "$pid" 2>/dev/null
   done
 done
+# Stop the previous event-driven doctor watchdog (and its inotifyd child)
+# before restarting it below.
+if [ -f "$MODDIR/doctor_watch.sh" ]; then
+    AS_CFG_ROOT="$CONFIG_DIR" sh "$MODDIR/doctor_watch.sh" stop >/dev/null 2>&1
+fi
 if [ "${ATTEST:-}" != teesim ]; then
   for pid in $(pidof TEESimulator 2>/dev/null); do kill -9 "$pid" 2>/dev/null; done
   pkill -9 -f TEESimulator 2>/dev/null || true
@@ -280,21 +292,6 @@ elif ! _valid_hash "$_cur"; then
 fi
 }&
 
-# --- Housekeeping in background ---
-{
-    sleep 3
-    # Hide TWRP-style recovery folders on /sdcard if empty
-    for rdir in TWRP Fox OrangeFox PBRP PitchBlack Recovery; do
-        target="/sdcard/$rdir"
-        if [ -d "$target" ] && [ "$(ls -A "$target" 2>/dev/null)" ]; then
-            mv "$target" "/data/adb/.recovery_backup_${rdir}" 2>/dev/null
-        elif [ -d "$target" ]; then
-            rmdir "$target" 2>/dev/null
-        fi
-    done
-    rm -f /sdcard/.twrps 2>/dev/null
-}&
-
 # --- TEESimulator + aswatcher watchdog ---
 {
     while true; do
@@ -306,6 +303,11 @@ fi
         if [ -x "$AS_BIN" ] && ! pidof aswatcher >/dev/null 2>&1; then
             log -t "DoctorStrong" "aswatcher died, restarting..."
             "$AS_BIN" &
+        fi
+        if [ -f "$MODDIR/doctor_watch.sh" ] && \
+           ! AS_CFG_ROOT="$CONFIG_DIR" sh "$MODDIR/doctor_watch.sh" alive >/dev/null 2>&1; then
+            log -t "DoctorStrong" "doctor watchdog died, restarting..."
+            AS_CFG_ROOT="$CONFIG_DIR" sh "$MODDIR/doctor_watch.sh" daemon >/dev/null 2>&1 &
         fi
     done
 }&
@@ -385,57 +387,16 @@ fi
 # kick running banking apps for cosmetic refreshes.
 
 # --- Doctor watchdog (Repair schedule: loss / both) -------------------------
-# Polls the local level every minute in loss/both modes. The first
-# observed drop below STRONG for a fixable reason (patch broken, keybox
-# missing/expired/revoked) repairs immediately — a fresh loss needs no
-# timer — while repeats while still broken are throttled to one attempt
-# per 5 min so an unfixable/server-capped verdict cannot spin the
-# fetchers. Level-3 polls reset both markers. In interval-only mode
-# this block idles (one cheap config read per poll).
-{
-    while true; do
-        sleep 60
-        _cmode=$(as_get check_mode 2>/dev/null)
-        case "$_cmode" in loss|both) ;; *) continue ;; esac
-        [ -x "$MODDIR/doctor.sh" ] || continue
-        _dst=$(sh "$MODDIR/doctor.sh" status 2>/dev/null)
-        _dlv=$(printf '%s\n' "$_dst" | sed -n 's/^level=//p' | head -1)
-        case "$_dlv" in ''|*[!0-9]*) continue ;; esac
-        _prev=$(st_get doctor_last_level 2>/dev/null)
-        if [ "$_dlv" = 3 ]; then
-            st_set doctor_last_fix 0 2>/dev/null
-            st_set doctor_last_level 3 2>/dev/null
-            continue
-        fi
-        _dpok=$(printf '%s\n' "$_dst" | sed -n 's/^patch_ok=//p' | head -1)
-        _dkb=$(printf '%s\n' "$_dst" | sed -n 's/^kb_present=//p' | head -1)
-        _dkrev=$(printf '%s\n' "$_dst" | sed -n 's/^kb_revoked=//p' | head -1)
-        _dexp=$(printf '%s\n' "$_dst" | sed -n 's/^kb_expires=//p' | head -1)
-        _dtoday=$(date '+%Y-%m-%d' 2>/dev/null)
-        _fix=0
-        [ "$_dpok" = 0 ] && _fix=1
-        [ "$_dkb" = 0 ] && _fix=1
-        [ "$_dkrev" = 1 ] && _fix=1
-        case "$_dexp" in ????-??-??)
-            [ "$(printf '%s\n%s\n' "$_dexp" "$_dtoday" | LC_ALL=C sort | head -n1)" = "$_dexp" ] && _fix=1 ;;
-        esac
-        unset _dst _dpok _dkb _dkrev _dexp _dtoday
-        st_set doctor_last_level "$_dlv" 2>/dev/null
-        [ "$_fix" = 0 ] && continue
-        _now=$(date +%s 2>/dev/null); _last=$(st_get doctor_last_fix 2>/dev/null)
-        case "$_now" in ''|*[!0-9]*) continue ;; esac
-        case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-        # Fresh drop below STRONG (previous poll was level 3, or first
-        # poll ever): repair now. Still broken on later polls: at most
-        # one attempt per 5 minutes.
-        if [ "$_prev" != 3 ] && [ $((_now - _last)) -lt 300 ]; then continue; fi
-        st_set doctor_last_fix "$_now" 2>/dev/null
-        log -t "DoctorStrong-watchdog" "doctor: below STRONG with fixable breakage — repairing"
-        sh "$MODDIR/doctor.sh" fix 2>&1 | log -t "DoctorStrong-watchdog"
-        [ -x "$MODDIR/status_fetch.sh" ] && sh "$MODDIR/status_fetch.sh" >/dev/null 2>&1
-        unset _cmode _now _last _fix _prev
-    done
-} &
+# Event-driven via doctor_watch.sh: inotifyd watches the keybox, active PIF,
+# target list, patch, config and cached revocation indexes and wakes the
+# watchdog as soon as one changes (no 60s poll). A 5-minute fallback and a
+# wakeup at the keybox's notAfter cover time/process/server-side changes that
+# have no local file event. Repair policy is unchanged: the first fixable drop
+# below STRONG repairs at once, repeats are throttled to one per 5 minutes,
+# and a custom keybox is never replaced. In interval-only mode it does nothing.
+if [ -f "$MODDIR/doctor_watch.sh" ]; then
+    AS_CFG_ROOT="$CONFIG_DIR" sh "$MODDIR/doctor_watch.sh" daemon >/dev/null 2>&1 &
+fi
 {
     export MODPATH="$MODDIR"
     # Interval is user-configurable from the WebUI. Default 1h, floor 60s so a
@@ -519,13 +480,10 @@ fi
                 as_killpi
             fi
         fi
-        # Doctor repair pass: the auto refresh above skips custom_pif /
-        # custom_keybox by design, so a broken custom identity or an
-        # expired/missing keybox would sit unrepaired until a manual
-        # Action. When the local level is below STRONG for a FIXABLE
-        # reason (patch broken, keybox missing/expired), run doctor fix
-        # once per tick; doctor fix itself respects the custom flags
-        # (clamps a custom patch, never overwrites a custom keybox).
+        # Doctor repair pass: when the local level is below STRONG for a
+        # FIXABLE reason (broken patch, keybox missing/invalid/expired/revoked on
+        # auto-fetch), run doctor fix once per tick. A custom keybox is
+        # never auto-replaced: its failure is surfaced in the UI instead.
         # A merely allowlist-capped level (e.g. a BASIC-only fingerprint)
         # is not fixable locally, so it does not trigger a repair loop.
         _cmode=$(as_get check_mode 2>/dev/null); case "$_cmode" in interval|both) ;; *) _cmode="" ;; esac
@@ -535,24 +493,33 @@ fi
             _dpok=$(printf '%s\n' "$_dst" | sed -n 's/^patch_ok=//p' | head -1)
             _dkb=$(printf '%s\n' "$_dst" | sed -n 's/^kb_present=//p' | head -1)
             _dkrev=$(printf '%s\n' "$_dst" | sed -n 's/^kb_revoked=//p' | head -1)
+            _dinv=$(printf '%s\n' "$_dst" | sed -n 's/^kb_invalid=//p' | head -1)
             _dexp=$(printf '%s\n' "$_dst" | sed -n 's/^kb_expires=//p' | head -1)
             _dtoday=$(date '+%Y-%m-%d' 2>/dev/null)
             _fix=0
             [ "$_dpok" = 0 ] && _fix=1
-            [ "$_dkb" = 0 ] && _fix=1
-            [ "$_dkrev" = 1 ] && _fix=1
-            case "$_dexp" in ????-??-??)
-                [ "$(printf '%s\n%s\n' "$_dexp" "$_dtoday" | LC_ALL=C sort | head -n1)" = "$_dexp" ] && _fix=1 ;;
-            esac
+            if ! as_on custom_keybox 2>/dev/null; then
+                [ "$_dkb" = 0 ] && _fix=1
+                [ "$_dkrev" = 1 ] && _fix=1
+                [ "$_dinv" = 1 ] && _fix=1
+                case "$_dexp" in ????-??-??)
+                    [ "$(printf '%s\n%s\n' "$_dexp" "$_dtoday" | LC_ALL=C sort | head -n1)" = "$_dexp" ] && _fix=1 ;;
+                esac
+            fi
             if [ "$_fix" = 1 ]; then
                 log -t "DoctorStrong-hourly" "doctor: level=${_dlv:-?} with fixable breakage — repairing"
                 sh "$MODDIR/doctor.sh" fix 2>&1 | log -t "DoctorStrong-hourly"
             fi
-            unset _dst _dlv _dpok _dkb _dkrev _dexp _dtoday _fix _cmode
+            unset _dst _dlv _dpok _dkb _dkrev _dinv _dexp _dtoday _fix _cmode
         fi
         # Status — independent of toggles; cheap GET, idempotent module.prop write
         if [ -x "$MODDIR/status_fetch.sh" ]; then
             sh "$MODDIR/status_fetch.sh" 2>&1 | log -t "DoctorStrong-hourly"
+        fi
+        # Keep the real patch properties in step with a background PIF refresh
+        # (resolved from the active fingerprint / per-partition mode).
+        if [ -f "$MODDIR/property_spoof.sh" ]; then
+            sh "$MODDIR/property_spoof.sh" patch >/dev/null 2>&1 || true
         fi
         # TEESimulator (JingMatrix) only: keep its config.json target list in sync
         # with target.txt so a newly installed app is attested without a reboot.

@@ -82,15 +82,16 @@ def assets(r):
     # instead of whichever order the API happened to return
     a = sorted((x for x in r.get('assets', []) if x['name'].endswith('.zip')),
                key=lambda x: x.get('created_at', ''), reverse=True)
-    n = [x['name'] for x in a]
-    return [x for x in n if prefer in x] or ([] if prefer else n)
+    return [x for x in a if prefer in x['name']] or ([] if prefer else a)
 rels = [r for r in rels if assets(r)]
 if not rels:
     sys.exit('no release with a matching .zip asset in ${repo}')
 rel = max(rels, key=lambda r: r['published_at'])
+asset = assets(rel)[0]
 print(rel['tag_name'])
-print(assets(rel)[0])
+print(asset['name'])
 print('prerelease' if rel['prerelease'] else 'stable')
+print(asset.get('digest') or '')
 " | tr -d '\r'
     # ^ Windows Python writes CRLF and a read strips only the LF, so without this
     # the CR ends up inside the quotes of the pin it patches
@@ -101,8 +102,14 @@ print('prerelease' if rel['prerelease'] else 'stable')
 read_kv() { sed -n "s/^$2=\"\{0,1\}//p" "$1" | head -1 | sed 's/"$//'; }
 
 # patch_kv FILE KEY VALUE
+# VALUE comes from GitHub release metadata (tag / asset name). Allowlist it so
+# a hostile or typo'd upstream name can never inject shell syntax or quotes
+# into a build.conf/build.sh line that is later sourced by build.sh.
 patch_kv() {
     local file="$1" key="$2" val="${3//$'\r'/}"
+    [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || { echo "patch_kv: bad key '$key'" >&2; return 1; }
+    # Empty clears an optional pin (e.g. GitHub did not expose an asset digest).
+    [[ -z "$val" || "$val" =~ ^[A-Za-z0-9._/+:@-]+$ ]] || { echo "patch_kv: unsafe value for $key: '$val'" >&2; return 1; }
     grep -qE "^${key}=" "$file" || return 0
     sed -i.bak "s|^${key}=.*|${key}=\"${val}\"|" "$file" && rm -f "$file.bak"
 }
@@ -233,6 +240,9 @@ for conf in "$VARIANT_SRC"/*/build.conf; do
     tag_new=$(sed -n 1p <<<"$out")
     asset_new=$(sed -n 2p <<<"$out")
     kind=$(sed -n 3p <<<"$out")
+    sha_new=$(sed -n 4p <<<"$out")
+    sha_new="${sha_new#sha256:}"
+    [[ "$sha_new" =~ ^[0-9a-f]{64}$ ]] || sha_new=""
 
     if [[ "$tag_cur" == "$tag_new" ]]; then
         printf '    %-14s %s (up to date, %s, %s)\n' "$line" "$tag_cur" "$repo" "$kind"
@@ -244,6 +254,10 @@ for conf in "$VARIANT_SRC"/*/build.conf; do
         if [[ $APPLY -eq 1 ]]; then
             patch_kv "$conf" PIF_TAG   "$tag_new"
             patch_kv "$conf" PIF_ASSET "$asset_new"
+            # Refresh the asset digest with the pin; an API without digests
+            # clears it rather than leaving the old asset's hash to fail builds.
+            [[ -n "$sha_new" ]] || echo "    $line: no asset sha256 from GitHub — pin cleared (not verified)" >&2
+            patch_kv "$conf" PIF_SHA256 "$sha_new"
             note "Updated $(basename "$repo") ($line line) to $tag_new."
         fi
     fi

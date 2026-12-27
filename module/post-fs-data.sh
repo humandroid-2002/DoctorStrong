@@ -26,8 +26,9 @@ command -v st_del >/dev/null 2>&1 && { st_del refresh; st_del ts_loop; st_del te
 # keep off. Leave the user's DenyList state exactly as they set it.
 
 # --- Security patch level (attestation + Build consistency) ---------------
-# Writes /data/adb/tricky_store/security_patch.txt for the TEE attestation and
-# pins ro.build.version.security_patch to match the spoofed fingerprint.
+# Writes /data/adb/tricky_store/security_patch.txt for the TEE attestation and,
+# for each enabled patch toggle, updates the matching real property through the
+# shared resolver.
 [ -f "$MODPATH/sync_patch.sh" ] && sh "$MODPATH/sync_patch.sh" boot 2>/dev/null
 
 # --- Bootloader / verified boot props (required for STRONG, harmless if already correct) ---
@@ -106,4 +107,10 @@ fi
 # before GMS starts. Gated by rom_spoof_block in alwaysstrong/config.
 if [ -x "$MODPATH/rom_spoof_block.sh" ]; then
     sh "$MODPATH/rom_spoof_block.sh" 2>/dev/null || true
+fi
+
+# Property spoofing (Advanced -> Property spoofing, default on).
+# Runs after the always-on pins so the toggle can override e.g. vbmeta version.
+if [ -f "$MODPATH/property_spoof.sh" ]; then
+    sh "$MODPATH/property_spoof.sh" early 2>/dev/null || true
 fi

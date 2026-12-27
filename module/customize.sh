@@ -138,10 +138,11 @@ install_file "engine.sh" "$MODPATH"
 for f in module.prop service.sh post-fs-data.sh action.sh \
          uninstall.sh common_func.sh as_store.sh sepolicy.rule \
          keybox_fetch.sh build_target_txt.sh status_fetch.sh description.txt \
-         rom_spoof_block.sh conflict_scan.sh sync_patch.sh patch_resolve.sh beta_pif.sh doctor.sh \
+         rom_spoof_block.sh conflict_scan.sh sync_patch.sh property_spoof.sh patch_resolve.sh beta_pif.sh doctor.sh \
+         doctor_watch.sh \
          denylist.sh \
          pif_native_fetch.sh prop_unify.sh logcat_cleanup.sh collect_logs.sh \
-         import_pif.sh reapply_spoof.sh reset_defaults.sh safe_patch.sh \
+         import_pif.sh reapply_spoof.sh reset_defaults.sh \
          pif_fallback_1.prop pif_fallback_2.prop \
          target.txt daemon \
          $ENGINE_FILES ; do
@@ -257,6 +258,21 @@ if [ -d "$MODPATH/bin/$ABI_DIR" ] \
   fi
 fi
 
+# --- bundled OpenSSL 3.5.2 for strict keybox chain validation
+if mkdirp "$MODPATH/bin/$ABI_DIR" \
+   && unzip -l "$ZIPFILE" 2>/dev/null | grep -q "bin/$ABI_DIR/openssl"; then
+  rm -f "$MODPATH/bin/$ABI_DIR/openssl" 2>/dev/null
+  if unzip -qqo "$ZIPFILE" "bin/$ABI_DIR/openssl" -d "$MODPATH"; then
+    chmod 755 "$MODPATH/bin/$ABI_DIR/openssl"
+  else
+    ui_print "warning: OpenSSL extract failed — basic keybox checks only"
+  fi
+  unzip -qqo "$ZIPFILE" "OPENSSL-LICENSE.txt" -d "$MODPATH" 2>/dev/null \
+    && chmod 644 "$MODPATH/OPENSSL-LICENSE.txt" 2>/dev/null
+else
+  ui_print "note: no bundled OpenSSL for $ABI_DIR — basic keybox checks only"
+fi
+
 chmod 755 "$MODPATH/daemon" "$MODPATH/supervisor" "$MODPATH/inject" \
           "$MODPATH"/*.sh 2>/dev/null
 
@@ -297,10 +313,24 @@ fi
 # STRONG silently drops to whatever Fork's own boot autopif fetches. No-op on
 # Lite (ENGINE=none already keeps its pif under CONFIG_DIR) and when the user
 # was on the automatic fingerprint. engine.sh is sourced above.
+_pif_restored=0
 if [ "${ENGINE:-none}" != "none" ] && [ -s "$CONFIG_DIR/custom.pif.prop" ] && \
    grep -q '^custom_pif=1' "$CONFIG_DIR/alwaysstrong/config" 2>/dev/null; then
   if engine_install_pif "$CONFIG_DIR/custom.pif.prop" 2>/dev/null; then
+    _pif_restored=1
     ui_print "imported fingerprint restored"
+  fi
+fi
+
+# inject-s ships an upstream starter pif.prop that can carry an old
+# SECURITY_PATCH. Seed the tested bundled fingerprint on install when no
+# custom pif was restored, so the active identity is never that stale starter.
+# engine_install_pif normalizes its spoof flags to inject-s's true/false format
+# and updates the CONFIG_DIR copy.
+if [ "$_pif_restored" = 0 ] && [ "${ENGINE:-none}" = "inject" ] && \
+   [ -s "$MODPATH/pifs/kodiak.pif.prop" ]; then
+  if engine_install_pif "$MODPATH/pifs/kodiak.pif.prop" 2>/dev/null; then
+    ui_print "default fingerprint seeded (Pixel 11 Pro XL)"
   fi
 fi
 if [ -f "$CONFIG_DIR/keybox.xml" ]; then

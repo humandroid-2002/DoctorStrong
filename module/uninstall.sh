@@ -4,6 +4,12 @@
 MODDIR=${0%/*}
 CONFIG_DIR=/data/adb/tricky_store
 
+# Stop the event-driven doctor watchdog and its inotifyd before its state is
+# removed; otherwise they would keep running until the next reboot.
+if [ -f "$MODDIR/doctor_watch.sh" ]; then
+    AS_CFG_ROOT="$CONFIG_DIR" sh "$MODDIR/doctor_watch.sh" stop >/dev/null 2>&1
+fi
+
 # Kill all running module processes (both attestation engines)
 for proc in TEESimulator supervisor daemon TrickyStoreOSS; do
     for pid in $(pidof "$proc" 2>/dev/null); do
@@ -54,23 +60,24 @@ if [ -d "$BK_SECURE" ] && command -v settings >/dev/null 2>&1; then
     done
 fi
 
-# Our settings, state and logs (one directory since 1.0.5)
-rm -rf "$CONFIG_DIR/alwaysstrong"
+# DoctorStrong installed and owns /data/adb/tricky_store (teesimulator config,
+# keybox, patch levels, fingerprint, target list, hbk, logs and our alwaysstrong
+# state). Wipe the whole directory so uninstalling leaves nothing behind; the
+# ROM Settings backup above was restored first.
+rm -rf "$CONFIG_DIR"
 
-# Wipe TEESimulator runtime state
-rm -rf "$CONFIG_DIR/persistent_keys"
-rm -f "$CONFIG_DIR/tee_status.txt"
-rm -f "$CONFIG_DIR/boot_hash.bin" "$CONFIG_DIR/boot_key.bin"
-
-# JingMatrix TEESimulator data dir: drop the config, the root-of-trust override
-# and the harvested record we generated so a reinstall (or a switch to another
-# engine) starts clean and re-harvests instead of reusing a stale zeroed key.
-# keybox.xml there is a symlink into tricky_store and is left alone.
+# JingMatrix TEESimulator data dir (-TEESIM build): remove the generated files
+# and our keybox symlink, then the directory only if nothing unrelated is left.
 rm -f /data/adb/teesim/config.json /data/adb/teesim/overrides.json \
       /data/adb/teesim/harvested.json 2>/dev/null
+[ -L /data/adb/teesim/keybox.xml ] && rm -f /data/adb/teesim/keybox.xml 2>/dev/null
+rmdir /data/adb/teesim 2>/dev/null || true
 
 # Global PIF prop we dropped for the TEE PatchLevelManager (sync_patch.sh)
 rm -f /data/adb/pif.prop
+
+# Temp files our scripts can leave outside the module/config directories
+rm -f /data/local/tmp/attestation /data/local/tmp/DoctorStrong*.log 2>/dev/null
 
 # A stale playintegrityfix folder from a very old shim-based DoctorStrong build
 # can be cleaned up here — but this exact path is ALSO where a user's OWN
@@ -96,19 +103,29 @@ fi
 # Only clear a prop if it STILL holds the exact "disabled" value we wrote — that
 # way we never clobber a value the ROM set for itself. Takes effect next boot.
 revert_spoof() {
-    [ "$(resetprop "$1" 2>/dev/null)" = "$2" ] && resetprop -p --delete "$1" 2>/dev/null
+    if [ "$(resetprop "$1" 2>/dev/null)" = "$2" ]; then
+        resetprop -p --delete "$1" 2>/dev/null
+    fi
 }
 revert_spoof persist.sys.pihooks.disable.gms_props                 true
 revert_spoof persist.sys.pihooks.disable.gms_key_attestation_block true
 revert_spoof persist.sys.entryhooks_enabled                        false
 revert_spoof persist.sys.spoof.gms                                 false
+revert_spoof persist.sys.pixelprops                                false
 revert_spoof persist.sys.pixelprops.gms                            false
 revert_spoof persist.sys.pixelprops.gapps                          false
 revert_spoof persist.sys.pixelprops.google                         false
 revert_spoof persist.sys.pixelprops.pi                             false
+revert_spoof persist.sys.pixelprops.qsb                            false
+revert_spoof persist.sys.pixelprops.all                            false
+revert_spoof persist.sys.pixelprops.gphotos                        false
+revert_spoof persist.sys.pixelprops.vending                        false
+revert_spoof persist.sys.gameprops.enabled                         false
 revert_spoof persist.sys.pp.gms                                    false
 revert_spoof persist.sys.pp.finsky                                 false
 revert_spoof persist.sys.pihooks.first_api_level                   ""
 revert_spoof persist.sys.pihooks.security_patch                    ""
-
-# Keep keybox.xml and security_patch.txt — user may want them for reinstall.
+for _tag in DoctorStrong DoctorStrong-boot DoctorStrong-hourly \
+            DoctorStrong-unify DoctorStrong-proc DoctorStrong-keybox; do
+    revert_spoof "persist.log.tag.$_tag" S
+done

@@ -28,31 +28,6 @@ else
     log "engine.sh missing — cannot install a fingerprint."; exit 1
 fi
 [ -f "$SELF_DIR/as_store.sh" ] && . "$SELF_DIR/as_store.sh" && as_init
-[ -f "$SELF_DIR/safe_patch.sh" ] && . "$SELF_DIR/safe_patch.sh"
-# Fallback for an incompletely flashed module (safe_patch.sh missing): safe
-# mode is unavailable (off by default) and an empty patch still gets the
-# previous-month date so the engine never receives an empty SECURITY_PATCH.
-if ! command -v safe_patch_clamp >/dev/null 2>&1; then
-    safe_patch_date() {
-        _fb_now=$(date '+%Y-%m-%d' 2>/dev/null)
-        case "$_fb_now" in ????-??-??) ;; *) unset _fb_now; return 1 ;; esac
-        _fb_y=${_fb_now%%-*}
-        _fb_r=${_fb_now#*-}
-        _fb_m=${_fb_r%%-*}
-        _fb_m=${_fb_m#0}
-        case "$_fb_m" in ''|*[!0-9]*) _fb_m=0 ;; esac
-        case "$_fb_y" in ''|*[!0-9]*) _fb_y=0 ;; esac
-        if [ "$_fb_y" -lt 2024 ] || [ "$_fb_m" -lt 1 ] || [ "$_fb_m" -gt 12 ]; then
-            unset _fb_now _fb_y _fb_r _fb_m; return 1
-        fi
-        if [ "$_fb_m" -le 1 ]; then _fb_m=12; _fb_y=$((_fb_y - 1)); else _fb_m=$((_fb_m - 1)); fi
-        printf '%04d-%02d-05\n' "$_fb_y" "$_fb_m"
-        unset _fb_now _fb_y _fb_r _fb_m
-    }
-    safe_patch_ok() { return 1; }
-    safe_patch_rewrite() { return 0; }
-    safe_patch_clamp() { printf '%s\n' "$1"; }
-fi
 
 W="$CONFIG_DIR/.pif_native.$$"
 mkdir -p "$W" || { log "cannot create work dir."; exit 1; }
@@ -74,22 +49,15 @@ done
 [ -n "$SRC" ] || { log "no bundled tested Pixel fingerprint found."; exit 1; }
 
 # Keep the full source file (ro.*, BRAND, ID, ...) so the engine can preserve
-# the complete identity and enforce its spoof flags. The optional safe-patch
-# clamp is the only rewrite here, and only when the user enabled it.
+# the complete identity and enforce its spoof flags. The bundled patch date is
+# used exactly as shipped — never replaced with a date derived from the clock.
 cp -f "$SRC" "$W/pif.prop" 2>/dev/null
 grep -q '^FINGERPRINT=' "$W/pif.prop" 2>/dev/null || { log "bundled fingerprint has no identity."; exit 1; }
 
-if safe_patch_ok; then
-    safe_patch_rewrite "$W/pif.prop"
-fi
 _SP=$(sed -n 's/^SECURITY_PATCH=//p' "$W/pif.prop" 2>/dev/null | head -1 | tr -d ' \t\r"')
 [ -z "$_SP" ] && _SP=$(sed -n 's/^ro\.build\.version\.security_patch=//p' "$W/pif.prop" 2>/dev/null | head -1 | tr -d ' \t\r"')
-# An incomplete bundled file with no patch at all falls back to the rolling
-# previous-month date; a real SECURITY_PATCH is kept as shipped when safe is off.
-[ -z "$_SP" ] && _SP=$(safe_patch_date 2>/dev/null)
-if [ -n "$_SP" ]; then
-    grep -q '^SECURITY_PATCH=' "$W/pif.prop" 2>/dev/null || printf 'SECURITY_PATCH=%s\n' "$_SP" >> "$W/pif.prop"
-fi
+[ -n "$_SP" ] || { log "bundled fingerprint has no security patch."; unset _SP; exit 1; }
+grep -q '^SECURITY_PATCH=' "$W/pif.prop" 2>/dev/null || printf 'SECURITY_PATCH=%s\n' "$_SP" >> "$W/pif.prop"
 unset _SP
 
 mkdir -p "$CONFIG_DIR"

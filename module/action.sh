@@ -192,7 +192,7 @@ elif [ -x "$MODPATH/keybox_fetch.sh" ]; then
     net_ok() {
         bounded 4 ping -c1 -W2 1.1.1.1 >/dev/null 2>&1 && return 0
         bounded 4 ping -c1 -W2 8.8.8.8 >/dev/null 2>&1 && return 0
-        _h=$(echo "${KEYBOX_BASE_URL:-http://evoker.qzz.io}" | sed -e 's#^[a-z]*://##' -e 's#/.*##' -e 's#:.*##')
+        _h=$(echo "${KEYBOX_BASE_URL:-https://evoker.qzz.io}" | sed -e 's#^[a-z]*://##' -e 's#/.*##' -e 's#:.*##')
         [ -n "$BB" ] && bounded 5 "$BB" nslookup "$_h" >/dev/null 2>&1 && return 0
         return 1
     }
@@ -322,6 +322,9 @@ engine_enforce_spoof
 
 PATCH=""
 [ -f "$MODPATH/sync_patch.sh" ] && PATCH=$(sh "$MODPATH/sync_patch.sh" boot 2>/dev/null)
+# Re-apply the property toggles after sync_patch, so its patch rewrite never
+# undoes a value changed in the WebUI.
+[ -f "$MODPATH/property_spoof.sh" ] && sh "$MODPATH/property_spoof.sh" apply 2>/dev/null
 
 pick_pif() {
     # Module dir first: it holds the engine's ACTIVE pif for every source (auto,
@@ -375,13 +378,24 @@ if [ -d /data/adb/magisk ] && [ "$KSU" != "true" ] && [ "$APATCH" != "true" ]; t
         : > "$MODPATH/.webui_busy"
         {
             T=/data/local/tmp/.aswebui.apk
-            API="https://api.github.com/repos/KOWX712/KsuWebUIStandalone/releases/latest"
-            FB="https://github.com/KOWX712/KsuWebUIStandalone/releases/download/v1.0/KsuWebUI-1.0-48-release.apk"
-            URL=$(dl_out "$API" 2>/dev/null | grep -o 'https://[^"]*\.apk' | head -1)
-            [ -z "$URL" ] && URL="$FB"
+            # Pinned WebUI APK (v1.0-59). Never install an unpinned "latest"
+            # download: verify sha256 before handing the file to pm install.
+            URL="https://github.com/KOWX712/KsuWebUIStandalone/releases/download/v1.0-59/KsuWebUI-v1.0-59-release.apk"
+            SHA256_WANT="fc41e78215c18b21bfa0a675952137ffc52f9844f929bc80070a0f163f637034"
             if dl_to "$T" "$URL" && [ -s "$T" ]; then
-                chmod 644 "$T" 2>/dev/null
-                pm install -r "$T" >/dev/null 2>&1
+                _sha=""
+                if command -v sha256sum >/dev/null 2>&1; then _sha="sha256sum"
+                elif [ -n "$BB" ] && "$BB" sha256sum </dev/null >/dev/null 2>&1; then _sha="$BB sha256sum"
+                fi
+                _got=""
+                if [ -n "$_sha" ]; then
+                    _sum=$($_sha "$T" 2>/dev/null)
+                    _got="${_sum%% *}"
+                fi
+                if [ "$_got" = "$SHA256_WANT" ]; then
+                    chmod 644 "$T" 2>/dev/null
+                    pm install -r "$T" >/dev/null 2>&1
+                fi
             fi
             rm -f "$T" "$MODPATH/.webui_busy" 2>/dev/null
         } &

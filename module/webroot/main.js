@@ -17,6 +17,20 @@
   var STORE=MOD+"/as_store.sh";
   var SPOOF_CONF=AS+"/spoof.conf";
   function shq(s){ return "'"+String(s).replace(/'/g,"'\\''")+"'"; }
+  // Base64-encode UTF-8 text for passing file bodies to the root shell without
+  // ever splicing them into the command source (no heredoc terminator can
+  // inject shell code, whatever the file contains).
+  function b64utf8(s){
+    s=String(s);
+    try{
+      if(typeof TextEncoder!=="undefined"){
+        var u=new TextEncoder().encode(s), b="";
+        for(var i=0;i<u.length;i++) b+=String.fromCharCode(u[i]);
+        return btoa(b);
+      }
+    }catch(e){}
+    try{ return btoa(unescape(encodeURIComponent(s))); }catch(e){ return ""; }
+  }
   function q(sel,root){ return (root||document).querySelector(sel); }
   function qa(sel,root){ return Array.prototype.slice.call((root||document).querySelectorAll(sel)); }
   // input inside the row carrying this data-k
@@ -48,6 +62,7 @@
     'echo "pif_model=$(sed -n \'s/^pif_model=//p\' "'+AS+'/state" 2>/dev/null | head -1)"',
     'echo "fm_path=$(sed -n \'s/^fm_path=//p\' "'+AS+'/state" 2>/dev/null | head -1)"',
     'echo "model=$(for f in "'+MOD+'/custom.pif.prop" "'+MOD+'/pif.prop" "'+CFG+'/custom.pif.prop" "'+CFG+'/pif.prop"; do [ -s "$f" ] && { v=$(grep -m1 \'^MODEL=\' "$f" | cut -d= -f2- | tr -d \'"\r\'); [ -n "$v" ] && { echo "$v"; break; }; }; done)"',
+    'echo "pif_patch=$(for f in "'+MOD+'/custom.pif.prop" "'+MOD+'/pif.prop" "'+CFG+'/custom.pif.prop" "'+CFG+'/pif.prop"; do [ -s "$f" ] && { v=$(grep -m1 \'^SECURITY_PATCH=\' "$f" | cut -d= -f2- | tr -d \'"\r\'); case "$v" in 19[0-9][0-9]-*|20[0-1][0-9]-*) ;; [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) echo "$v"; break;; esac; }; done)"',
     'echo "--spoof--"',
     'for f in "'+MOD+'/custom.pif.prop" "'+CFG+'/custom.pif.prop" "'+MOD+'/pif.prop" "'+CFG+'/pif.prop"; do [ -s "$f" ] && grep -qiE \'^(spoof|DEBUG)\' "$f" && { grep -iE \'^(spoof|DEBUG)\' "$f"; break; }; done'
   ].join("; ");
@@ -63,7 +78,11 @@
   window.addEventListener("pagehide",flushNow);
 
   var DEFAULTS={auto_fp:"1",auto_keybox:"1",status_indicator:"1",status_notify:"0",rom_spoof_block:"1",
-    spoof_patch_props:"0",custom_keybox:"0",custom_pif:"0",interval_sec:"3600",check_mode:"both",kb_source:"repo",hide_rom_markers:"0",auto_target:"1",safe_patch:"0",patch_pin:""};
+    spoof_system_properties:"1",spoof_os_security_patch_level_property:"1",
+    spoof_vendor_security_patch_level_property:"1",spoof_boot_security_patch_level_property:"1",
+    system_patch_mode:"auto",system_patch_date:"",vendor_patch_mode:"auto",vendor_patch_date:"",
+    boot_patch_mode:"auto",boot_patch_date:"",custom_keybox:"0",custom_pif:"0",interval_sec:"3600",
+    check_mode:"both",kb_source:"repo",hide_rom_markers:"0",auto_target:"1"};
   function conf(S,k){ return (S[k]!==undefined&&S[k]!=="")?S[k]:DEFAULTS[k]; }
   function kbMiniLabel(S){
     S=S||{};
@@ -97,7 +116,7 @@
   // Fetched once; engines are tried in turn since no one downloader works on all.
   var metaKeyName="";
   function fetchMetaName(){
-    var U="http://evoker.qzz.io/meta.json";
+    var U="https://evoker.qzz.io/meta.json";
     var cmd='A=$(ls '+shq(MOD)+'/bin/*/asfetch 2>/dev/null | head -1); '
       +'B=""; for b in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox; do [ -x "$b" ] && { B="$b"; break; }; done; '
       +'O=""; [ -n "$A" ] && O=$("$A" -T 8 '+shq(U)+' 2>/dev/null); '
@@ -206,20 +225,17 @@
     setToggle("block rom spoof pixelprops pihooks", conf(S,"rom_spoof_block")==="1");
     setToggle("hide rom identity version", conf(S,"hide_rom_markers")==="1");
     setToggle("auto targeting target list", conf(S,"auto_target")==="1");
+    // Property spoofing toggles (default on, individually switchable off)
+    setToggle("spoof system properties", conf(S,"spoof_system_properties")==="1");
+    setToggle("spoof os security patch level property", conf(S,"spoof_os_security_patch_level_property")==="1");
+    setToggle("spoof vendor security patch level property", conf(S,"spoof_vendor_security_patch_level_property")==="1");
+    setToggle("spoof boot security patch level property", conf(S,"spoof_boot_security_patch_level_property")==="1");
     // spoof flags (Advanced): value from the active pif's prop lines
     paintSpoof(S.spoof||[]);
-    // security patch modal: spp toggle + fields
-    var sppT=q('#patchModal .srow input[type=checkbox]'); if(sppT) sppT.checked=conf(S,"spoof_patch_props")==="1";
-    var inps=qa('#patchModal .inp');
-    if(inps[0]) inps[0].value=(S.patch_system||"")||AUTO_STR;
-    if(inps[1]) inps[1].value=(S.patch_vendor||"")||AUTO_STR;
-    if(inps[2]) inps[2].value=(S.patch_boot||"")||AUTO_STR;
-    var safeSw=document.getElementById("safePatchSw"); if(safeSw) safeSw.checked=conf(S,"safe_patch")==="1";
-    var pinInp=document.getElementById("patchPinInp"); if(pinInp&&document.activeElement!==pinInp) pinInp.value=S.patch_pin||"";
-    var allInp=document.getElementById("patchAllInp"); if(allInp&&document.activeElement!==allInp) allInp.value=S.patch_all||"";
+    // security patch rows + open editor
+    patchPaintRows(S);
     var bhInp=document.getElementById("bootHashInp"); if(bhInp&&document.activeElement!==bhInp) bhInp.value=S.boot_hash||"";
     var bhSub=document.getElementById("bootHashSub"); if(bhSub){ var _bh=(S.boot_hash||"").trim(); bhSub.textContent=_bh?(tr("boothash_man","Manual")+" · "+_bh.slice(0,12)+"…"):tr("boothash_auto","Auto (from vbmeta partition)"); }
-    patchModePaint(S);
     // beta selection reflect
     var bm=(pifCustom&&S.pif_name)?String(S.pif_name).match(/^([A-Za-z0-9_]+)\.pif\.prop$/):null;
     if(bm){ qa("#betaAcc .beta").forEach(function(b){ b.classList.toggle("sel", b.dataset.c===bm[1]); }); }
@@ -309,6 +325,18 @@
   if(hrI) hrI.addEventListener("change",function(e){ settingOn("hide_rom_markers",e.target.checked); toast(tr("t_applied_next","Applied on next refresh"),2200); });
   var atI=dkInput("auto targeting target list");
   if(atI) atI.addEventListener("change",function(e){ settingOn("auto_target",e.target.checked); });
+  // Property spoofing: write config + apply in ONE root shell so
+  // property_spoof.sh sees the new value, then refresh on the next state read.
+  function propSpoofToggle(dk,key){
+    var el=dkInput(dk); if(!el) return;
+    el.addEventListener("change",function(e){
+      var on=!!e.target.checked;
+      if(__lastS) __lastS[key]=on?"1":"0";
+      deferBg('sh '+shq(STORE)+' set '+shq(key)+' '+(on?"1":"0")+'; sh '+shq(MOD+"/property_spoof.sh")+' apply');
+      toast(tr(on?"psp_on":"psp_off", on?"Applied · reboot to restore real values":"Off · reboot to restore real values"),3200);
+    });
+  }
+  propSpoofToggle("spoof system properties","spoof_system_properties");
   // spoof flags: per-key override in spoof.conf, written in the active engine's
   // dialect (Fork 1/0, inject-s true/false), then re-enforce. Delegated so rows
   // re-rendered for a different engine keep working without re-binding.
@@ -323,50 +351,123 @@
     toast(tr("applied","Applied, restarting Play Integrity"),2500);
   });
 
-  // ---- security patch modal fields ----
-  function normPatch(v){ var d=(v||"").replace(/[^0-9]/g,""); if(!d) return ""; if(d.length===6) return d.slice(0,4)+"-"+d.slice(4,6)+"-05"; if(d.length===8) return d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6,8); return null; }
-  var patchKeys=["patch_system","patch_vendor","patch_boot"];
-  function savePatch(key,el){ var raw=el.value.trim(); if(raw===AUTO_STR) raw=""; var n=normPatch(raw);
-    if(n===null){ toast(tr("patch_bad","Use YYYY-MM-DD, or auto"),3500); return; } el.value=n||AUTO_STR;
-    deferBg('sh '+shq(STORE)+' set '+shq(key)+' '+shq(n)+'; sh '+shq(MOD+"/sync_patch.sh")+' boot'); }
-  qa('#patchModal .inp').forEach(function(el,i){
-    el.addEventListener("focus",function(){ if(el.value===AUTO_STR) el.value=""; });
-    el.addEventListener("blur",function(){ savePatch(patchKeys[i],el); });
-    el.addEventListener("keydown",function(e){ if(e.key==="Enter") e.target.blur(); });
-  });
-  var sppToggle=q('#patchModal .srow input[type=checkbox]');
-  if(sppToggle) sppToggle.addEventListener("change",function(e){
-    if(e.target.checked) deferBg('sh '+shq(STORE)+' set spoof_patch_props 1; sh "'+MOD+'/sync_patch.sh" boot');
-    else settingOn("spoof_patch_props",0);
-  });
-  var safeSwEl=document.getElementById("safePatchSw");
-  if(safeSwEl) safeSwEl.addEventListener("change",function(e){
-    var on=!!e.target.checked;
-    if(!on && pinInpEl) pinInpEl.value="";
-    deferBg('sh '+shq(STORE)+' set safe_patch '+(on?"1":"0")+';'+(on?'':' sh '+shq(STORE)+' set patch_pin "";')+' sh "'+MOD+'/sync_patch.sh" boot');
-    if(__lastS){ __lastS.safe_patch=on?"1":"0"; if(!on) __lastS.patch_pin=""; }
-    patchModePaint(__lastS||{safe_patch:on?"1":"0",patch_pin:""});
-    toast(tr("t_applied_next","Applied on next refresh"),2200);
-  });
-  var pinInpEl=document.getElementById("patchPinInp");
-  if(pinInpEl){ var savePin=function(){ var raw=pinInpEl.value.trim();
-      if(!raw){
-        pinInpEl.value="";
-        deferBg('sh '+shq(STORE)+' set patch_pin ""; sh "'+MOD+'/sync_patch.sh" boot');
-        if(__lastS) __lastS.patch_pin="";
-        patchModePaint(__lastS||{safe_patch:(safeSwEl&&safeSwEl.checked)?"1":"0",patch_pin:""});
-        toast(tr("t_applied_next","Applied on next refresh"),2200);
-        return;
+  // ---- per-partition security patch (system / vendor / boot) ----
+  var PATCH_PARTS={
+    system:{modeKey:"system_patch_mode",dateKey:"system_patch_date",toggleKey:"spoof_os_security_patch_level_property",valId:"systemPatchVal",
+      titleKey:"psp_os_t",titleFb:"Spoof system security patch"},
+    vendor:{modeKey:"vendor_patch_mode",dateKey:"vendor_patch_date",toggleKey:"spoof_vendor_security_patch_level_property",valId:"vendorPatchVal",
+      titleKey:"psp_vendor_t",titleFb:"Spoof vendor security patch"},
+    boot:{modeKey:"boot_patch_mode",dateKey:"boot_patch_date",toggleKey:"spoof_boot_security_patch_level_property",valId:"bootPatchVal",
+      titleKey:"psp_boot_t",titleFb:"Spoof boot security patch"}
+  };
+  // Accept YYYY-MM-DD or YYYYMMDD, and only real calendar dates 2000–2100.
+  function patchValidDate(v){
+    var s=String(v||"").trim(), m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    if(!m && /^\d{8}$/.test(s)) m=[null,s.slice(0,4),s.slice(4,6),s.slice(6,8)];
+    if(!m) return "";
+    var y=parseInt(m[1],10), mo=parseInt(m[2],10), da=parseInt(m[3],10);
+    if(y<2000||y>2100||mo<1||mo>12||da<1) return "";
+    var leap=(y%4===0&&y%100!==0)||y%400===0;
+    var dim=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31][mo-1];
+    if(da>dim) return "";
+    return m[1]+"-"+m[2]+"-"+m[3];
+  }
+  function patchModeOf(part,S){ var p=PATCH_PARTS[part]; return conf(S||{},p?p.modeKey:"")==="manual"?"manual":"auto"; }
+  function patchPifDate(S){ return patchValidDate((S&&S.pif_patch)||""); }
+  function patchAutoDate(part,S){
+    var base=patchPifDate(S||__lastS); if(!base) return "";
+    return base.slice(0,8)+"01";
+  }
+  function patchEffectiveDate(part,S){
+    S=S||{};
+    if(patchModeOf(part,S)==="manual"){
+      var n=patchValidDate(S[PATCH_PARTS[part].dateKey]||"");
+      if(n) return n;
+    }
+    return patchAutoDate(part,S);
+  }
+  function patchApplyCmd(prefix){
+    return (prefix?prefix+"; ":"")
+      +'sh '+shq(MOD+'/sync_patch.sh')+' boot; MODDIR='+shq(MOD)+'; . '+shq(MOD+'/attest.sh')+' 2>/dev/null; '
+      +'command -v teesim_gen_config >/dev/null 2>&1 && teesim_gen_config; sh '+shq(MOD+'/property_spoof.sh')+' apply';
+  }
+  var peModal=document.getElementById("patchEditModal"), peDateInp=document.getElementById("patchEditDate");
+  var peAutoEl=document.getElementById("patchEditAuto"), pePart="system", peMode="auto", peOpen=false;
+  function patchEditPaint(){
+    if(!peModal) return;
+    var S=__lastS||{}, p=PATCH_PARTS[pePart]||PATCH_PARTS.system;
+    var title=document.getElementById("patchEditTitle"), desc=document.getElementById("patchEditDesc");
+    if(title) title.textContent=tr(p.titleKey,p.titleFb);
+    if(desc) desc.textContent=tr("psp_desc","Choose Auto to follow the active fingerprint, or Manual to set a custom date. Switching it off restores the fingerprint date.");
+    var auto=patchAutoDate(pePart,S);
+    if(peAutoEl) peAutoEl.textContent=tr("v_auto","Auto")+": "+(auto||"—");
+    qa("#patchEditModes .pill").forEach(function(b){ b.classList.toggle("solid",b.dataset.pm===peMode); });
+    if(peDateInp){
+      peDateInp.disabled=(peMode==="auto");
+      if(peMode==="auto") peDateInp.value=auto||"";
+      else peDateInp.value=patchValidDate(S[p.dateKey]||"")||auto||"";
+    }
+  }
+  function patchPaintRows(S){
+    S=S||{};
+    ["system","vendor","boot"].forEach(function(part){
+      var p=PATCH_PARTS[part], m=patchModeOf(part,S), d=patchEffectiveDate(part,S);
+      var el=document.getElementById(p.valId);
+      if(el){ el.textContent=m==="manual"?tr("pm_manual","Manual"):tr("v_auto","Auto"); el.title=d||""; }
+    });
+    if(peOpen) patchEditPaint();
+  }
+  function openPatchEdit(part){
+    if(!PATCH_PARTS[part]) return;
+    pePart=part; peMode=patchModeOf(part,__lastS||{}); peOpen=true;
+    patchEditPaint(); openM(peModal);
+  }
+  function closePatchEdit(){ peOpen=false; closeM(peModal); }
+  function savePatchEdit(){
+    if(!peModal) return;
+    var S=__lastS||{}; if(!__lastS) __lastS=S;
+    var p=PATCH_PARTS[pePart], m=peMode==="manual"?"manual":"auto", date="";
+    if(m==="manual"){
+      var raw=(peDateInp?peDateInp.value:"").trim();
+      if(raw){
+        var n=patchValidDate(raw);
+        if(!n){ toast(tr("patch_bad","Use YYYY-MM-DD"),3500); return; }
+        date=n;
       }
-      var n=normPatch(raw); if(n===null){ toast(tr("patch_bad","Use YYYY-MM-DD, or auto"),3500); pinInpEl.value=""; return; }
-      pinInpEl.value=n;
-      deferBg('sh '+shq(STORE)+' set patch_pin '+shq(n)+'; sh '+shq(STORE)+' set safe_patch 1; sh "'+MOD+'/sync_patch.sh" boot');
-      if(safeSwEl) safeSwEl.checked=true;
-      if(__lastS){ __lastS.patch_pin=n; __lastS.safe_patch="1"; }
-      patchModePaint(__lastS||{safe_patch:"1",patch_pin:n});
-      toast(tr("t_applied_next","Applied on next refresh"),2200); };
-    pinInpEl.addEventListener("blur",savePin);
-    pinInpEl.addEventListener("keydown",function(e){ if(e.key==="Enter") e.target.blur(); }); }
+    }
+    S[p.toggleKey]="1"; S[p.modeKey]=m; if(m==="manual") S[p.dateKey]=date;
+    var prefix='sh '+shq(STORE)+' set '+shq(p.toggleKey)+' 1; sh '+shq(STORE)+' set '+shq(p.modeKey)+' '+shq(m)
+      +(m==="manual"?'; sh '+shq(STORE)+' set '+shq(p.dateKey)+' '+shq(date):'');
+    deferBg(patchApplyCmd(prefix));
+    closePatchEdit();
+    try{ paint(S); }catch(e){}
+    toast(tr("psp_saved","Security patch applied"),3000);
+  }
+  qa(".prop-patch").forEach(function(row){
+    var part=row.getAttribute("data-part"); if(!PATCH_PARTS[part]) return;
+    var sw=row.querySelector(".sw input");
+    if(sw) sw.addEventListener("change",function(e){
+      var on=!!e.target.checked, p=PATCH_PARTS[part], S=__lastS||{};
+      S[p.toggleKey]=on?"1":"0"; __lastS=S;
+      deferBg(patchApplyCmd('sh '+shq(STORE)+' set '+shq(p.toggleKey)+' '+(on?"1":"0")));
+      toast(tr(on?"psp_on":"psp_off", on?"Applied · reboot to restore real values":"Off · reboot to restore real values"),3200);
+    });
+    row.addEventListener("click",function(e){
+      if(e.target&&e.target.closest&&e.target.closest(".sw")) return;
+      openPatchEdit(part);
+    });
+  });
+  var peModesEl=document.getElementById("patchEditModes");
+  if(peModesEl) peModesEl.addEventListener("click",function(e){
+    var b=e.target&&e.target.closest?e.target.closest("[data-pm]"):null; if(!b) return;
+    var m=b.dataset.pm==="manual"?"manual":"auto";
+    if(m!==peMode){ peMode=m; patchEditPaint(); }
+  });
+  var peClose=document.getElementById("patchEditClose"); if(peClose) peClose.addEventListener("click",closePatchEdit);
+  var peCancel=document.getElementById("patchEditCancel"); if(peCancel) peCancel.addEventListener("click",closePatchEdit);
+  var peSave=document.getElementById("patchEditSave"); if(peSave) peSave.addEventListener("click",savePatchEdit);
+  if(peModal) peModal.addEventListener("click",function(e){ if(e.target===peModal) closePatchEdit(); });
+  if(peDateInp) peDateInp.addEventListener("keydown",function(e){ if(e.key==="Enter") savePatchEdit(); });
 
   // ---- Collect logs ----
   var logRow=dkRow("collect logs diagnostic");
@@ -456,11 +557,18 @@
   // root call (apply detached inside it, so the WebUI never blocks on the
   // download), guaranteeing the first poll can't read a previous result.
   var APPLY_RES=AS+"/tmp/apply.res";
+  function refreshPifPatch(){
+    ksuExec('for f in '+shq(MOD+"/custom.pif.prop")+' '+shq(MOD+"/pif.prop")+' '+shq(CFG+"/custom.pif.prop")+' '+shq(CFG+"/pif.prop")+'; do [ -s "$f" ] && { v=$(grep -m1 \'^SECURITY_PATCH=\' "$f" | cut -d= -f2- | tr -d \'"\r\'); case "$v" in 19[0-9][0-9]-*|20[0-1][0-9]-*) ;; [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) echo "$v"; break;; esac; }; done').then(function(r){
+      var v=patchValidDate((r.stdout||"").trim());
+      if(__lastS){ __lastS.pif_patch=v; patchPaintRows(__lastS); }
+    });
+  }
   function refreshPifRow(fbModel,fbName){
     ksuExec('echo "n=$(sh '+shq(STORE)+' state-get pif_name)"; echo "m=$(sh '+shq(STORE)+' state-get pif_model)"').then(function(r){
       var o={}; (r.stdout||"").split("\n").forEach(function(l){ var i=l.indexOf("="); if(i>0) o[l.slice(0,i)]=l.slice(i+1).trim(); });
       var m=o.m||fbModel, n=o.n||fbName; if(m) setHeroModel(m); if(n) setImpRowSel(m,n); if(impDel) impDel.hidden=false;
     });
+    refreshPifPatch();
   }
   function applyPoll(label,tries,fbModel,fbName){
     ksuExec("cat "+shq(APPLY_RES)+" 2>/dev/null").then(function(r){
@@ -541,7 +649,6 @@
 
   // ---- Target apps: real installed list, per-app tick + mode + keybox ----
   var appsModal=document.getElementById("appsModal");
-  var patchModal=document.getElementById("patchModal");
   var menu=document.getElementById("appsMenu");
   var appsList=document.getElementById("appsList");
   var appq=document.getElementById("appq");
@@ -624,8 +731,7 @@
   var kebab=document.getElementById("kebab"); if(kebab) kebab.addEventListener("click",function(e){ e.stopPropagation(); if(menu) menu.hidden=!menu.hidden; });
   document.addEventListener("click",function(e){ if(menu&&!menu.hidden&&!e.target.closest("#appsMenu")&&!e.target.closest("#kebab")) menu.hidden=true; });
   if(menu) qa("button",menu).forEach(function(b){ b.addEventListener("click",function(){ menu.hidden=true; var m=b.dataset.m;
-    if(m==="patch"){ openM(patchModal); }
-    else if(m==="all"){ apps.forEach(function(p){ if(appMap[p]==="off") delete appMap[p]; if(!autoOn()) ensurePkg(p); }); renderApps(); saveMap(); toast(tr("pak_selall_done","All apps selected"),2000); }
+    if(m==="all"){ apps.forEach(function(p){ if(appMap[p]==="off") delete appMap[p]; if(!autoOn()) ensurePkg(p); }); renderApps(); saveMap(); toast(tr("pak_selall_done","All apps selected"),2000); }
     else if(m==="unnec"){ var n=0; apps.forEach(function(p){ if(EXCLUDE[p]&&!FORCED[p]&&appMap[p]!=="off"){ appMap[p]="off"; n++; } }); renderApps(); saveMap(); toast(tr("pak_unnec_done","Deselected unnecessary")+(n?" ("+n+")":""),2500); }
     else if(m==="add"){ if(pkgInput) pkgInput.value=""; openM(pkgModal); setTimeout(function(){ if(pkgInput) pkgInput.focus(); },80); }
   }); });
@@ -716,10 +822,11 @@
     if(t.type==="handshake_ack"){ if(kbRepoTimer){ clearInterval(kbRepoTimer); kbRepoTimer=null; } var l=document.getElementById("kbRepoLoading"); if(l) l.style.display="none"; }
     else if(t.type==="download"){ closeKbRepo(); kbRepoApply(t.url); }
     else if(t.type==="error"){ closeKbRepo(); toast(tr("kb_repo_err","Repo error")+(t.identity?(": "+t.identity):""),3500); } }
-  function kbRepoApply(url){ if(!url) return;
+  function kbRepoApply(url){ if(!url||!/^https:\/\//.test(String(url))) return;
     fetch(url).then(function(r){ if(!r.ok) throw 0; return r.text(); }).then(function(txt){ txt=(txt||"").trim(); if(!txt||!/Keybox|AndroidAttestation/.test(txt)) throw 0;
+      var b64=b64utf8(txt); if(!b64) throw 0;
       var tmp="/data/local/tmp/kb_repo_dl.xml";
-      ksuExec("cat > "+shq(tmp)+" <<'KB_EOF'\n"+txt+"\nKB_EOF\nchmod 644 "+shq(tmp)).then(function(r){ if(r.errno===0) kbLibActivate(tmp,"keybox.xml"); else toast(tr("kb_repo_err","Repo error"),3500); });
+      ksuExec("printf '%s' "+shq(b64)+" | base64 -d > "+shq(tmp)+" 2>/dev/null && chmod 644 "+shq(tmp)).then(function(r){ if(r.errno===0) kbLibActivate(tmp,"keybox.xml"); else toast(tr("kb_repo_err","Repo error"),3500); });
     }).catch(function(){ toast(tr("kb_repo_err","Repo error"),3500); }); }
   function openKbRepo(){ var ov=document.getElementById("kbRepoOverlay"),host=document.getElementById("kbRepoHost"),load=document.getElementById("kbRepoLoading"); if(!ov||!host) return;
     if(!kbRepoInit){ kbRepoInit=true; window.addEventListener("message",kbRepoMsg); }
@@ -737,6 +844,7 @@
     var html=""; kbEntries().forEach(function(en,i){ html+='<div class="appitem" data-ei="'+i+'"><span class="appav">'+KB_ICON+'</span><span class="an"><span class="n">'+esc(en.name)+'</span><span class="p">'+esc(en.url)+'</span></span><button class="rowdel" data-edel="'+i+'">'+KB_TRASH+'</button></div>'; });
     host.innerHTML=html?('<div class="card">'+html+'</div>'):'<div class="beta-loading">'+esc(tr("kb_ent_empty","No custom sources"))+'</div>'; }
   function kbEntryApply(en){
+    if(!en||!/^https:\/\//.test(String(en.url||""))){ toast(tr("kb_ent_bad","Name and https URL required"),3500); return; }
     var fn=en.name.replace(/[^A-Za-z0-9._-]/g,"_"); if(!/\.xml$/i.test(fn)) fn+=".xml"; if(fn.toLowerCase()==="keybox.xml") fn="imported_"+fn;
     var raw="/data/local/tmp/as_kb_raw", out="/data/local/tmp/as_kb_out";
     var dl='A=$(ls "'+MOD+'/bin/"*/asfetch 2>/dev/null | head -1); B=""; for b in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox; do [ -x "$b" ] && { B="$b"; break; }; done; '
@@ -755,7 +863,7 @@
   var kbEntCancelBtn=document.getElementById("kbEntCancel"); if(kbEntCancelBtn) kbEntCancelBtn.addEventListener("click",function(){ kbEntToggleForm(false); });
   var kbEntSaveBtn=document.getElementById("kbEntSave"); if(kbEntSaveBtn) kbEntSaveBtn.addEventListener("click",function(){
     var nm=(document.getElementById("kbEntName").value||"").trim(), url=(document.getElementById("kbEntUrl").value||"").trim(), fmt=document.getElementById("kbEntFmt").value;
-    if(!nm||!/^https?:\/\//.test(url)){ toast(tr("kb_ent_bad","Name and http(s) URL required"),3500); return; }
+    if(!nm||!/^https:\/\//.test(url)){ toast(tr("kb_ent_bad","Name and https URL required"),3500); return; }
     var a=kbEntries(), idx=-1; a.forEach(function(e,i){ if(e.name===nm) idx=i; });
     var en={name:nm,url:url,fmt:fmt==="xxd"?"xxd":"plain"}; if(idx>=0) a[idx]=en; else a.push(en);
     kbEntriesSave(a); kbEntToggleForm(false); renderKbEntries(); toast(tr("kb_ent_saved","Source saved"),2500); });
@@ -764,7 +872,8 @@
     var d=new Date(), nm="alwaysstrong_keybox_sources_"+d.getFullYear()+String(d.getMonth()+1).padStart(2,"0")+String(d.getDate()).padStart(2,"0")+".json";
     var txt=JSON.stringify({metadata:"alwaysstrong_custom_keybox_config",version:1,entries:e},null,2);
     var path="/storage/emulated/0/Download/"+nm;
-    ksuExec("cat > "+shq(path)+" <<'KBEXP_EOF'\n"+txt+"\nKBEXP_EOF").then(function(r){ toast(r.errno===0?(tr("kb_ent_exp_ok","Exported:")+" "+nm):tr("kb_ent_exp_err","Export failed"),3500); }); });
+    var b64=b64utf8(txt); if(!b64){ toast(tr("kb_ent_exp_err","Export failed"),3500); return; }
+    ksuExec("printf '%s' "+shq(b64)+" | base64 -d > "+shq(path)+" 2>/dev/null").then(function(r){ toast(r.errno===0?(tr("kb_ent_exp_ok","Exported:")+" "+nm):tr("kb_ent_exp_err","Export failed"),3500); }); });
   var kbEntImportBtn=document.getElementById("kbEntImport"); if(kbEntImportBtn) kbEntImportBtn.addEventListener("click",function(){ closeM(kblibModal); fmOpen("kbjson"); });
   var kbEntriesHost=document.getElementById("kbEntries");
   if(kbEntriesHost) kbEntriesHost.addEventListener("click",function(e){
@@ -799,50 +908,7 @@
   var bootHashSaveBtn=document.getElementById("bootHashSave"); if(bootHashSaveBtn) bootHashSaveBtn.addEventListener("click",function(){ bootHashSave(bootHashNorm(bootHashInp.value)); closeM(bootHashModal); });
   var bootHashClearBtn=document.getElementById("bootHashClear"); if(bootHashClearBtn) bootHashClearBtn.addEventListener("click",function(){ bootHashSave(""); closeM(bootHashModal); });
 
-  // ---- security patch modal (kept) ----
-  function patchModePaint(S){
-    S=S||{};
-    var _safeOn=conf(S,"safe_patch")==="1";
-    var _pin=(conf(S,"patch_pin")||"").trim();
-    var _m=_safeOn?(_pin?"pin":"safe"):"auto";
-    qa(".patch-mode").forEach(function(b){ b.classList.toggle("solid",b.dataset.pm===_m); });
-    var prs=document.getElementById("patchRowSub");
-    if(prs) prs.textContent=(_m==="pin"?(tr("pm_pin","Pinned")+" · "+_pin):(_m==="safe"?tr("pm_safe","Safe"):tr("v_auto","Auto")));
-  }
-  var patchClose=document.getElementById("patchClose"); if(patchClose) patchClose.addEventListener("click",function(){ closeM(patchModal); });
-  var patchDone=document.getElementById("patchDone"); if(patchDone) patchDone.addEventListener("click",function(){ closeM(patchModal); });
-  var patchRowEl=document.getElementById("patchRow"); if(patchRowEl) patchRowEl.addEventListener("click",function(){ openM(patchModal); });
-  var patchModesEl=document.getElementById("patchModes");
-  if(patchModesEl) patchModesEl.addEventListener("click",function(e){ var b=e.target&&e.target.closest?e.target.closest("[data-pm]"):null; if(!b) return; var m=b.dataset.pm;
-    var _pinEl=document.getElementById("patchPinInp"), _safeEl=document.getElementById("safePatchSw");
-    var _o=__lastS||{}, _n="";
-    if(m==="auto"){ deferBg('sh '+shq(STORE)+' set safe_patch 0; sh '+shq(STORE)+' set patch_pin ""; sh '+shq(STORE)+' set patch_all ""; sh '+shq(STORE)+' set patch_system ""; sh '+shq(STORE)+' set patch_vendor ""; sh '+shq(STORE)+' set patch_boot ""; sh "'+MOD+'/sync_patch.sh" boot'); if(_safeEl)_safeEl.checked=false; if(_pinEl)_pinEl.value=""; var _aEl=document.getElementById("patchAllInp"); if(_aEl)_aEl.value=""; qa('#patchModal .inp').forEach(function(i){ i.value=AUTO_STR; });
-      _o.safe_patch="0"; _o.patch_pin=""; _o.patch_all=""; _o.patch_system=""; _o.patch_vendor=""; _o.patch_boot=""; }
-    else if(m==="off"){ deferBg('sh '+shq(STORE)+' set safe_patch 0; sh '+shq(STORE)+' set patch_pin ""; sh '+shq(STORE)+' set patch_all ""; sh '+shq(STORE)+' set patch_system ""; sh '+shq(STORE)+' set patch_vendor ""; sh '+shq(STORE)+' set patch_boot ""; sh '+shq(STORE)+' set spoof_patch_props 0; sh "'+MOD+'/sync_patch.sh" boot'); if(_safeEl)_safeEl.checked=false; if(_pinEl)_pinEl.value=""; var _aEl2=document.getElementById("patchAllInp"); if(_aEl2)_aEl2.value=""; qa('#patchModal .inp').forEach(function(i){ i.value=AUTO_STR; }); if(typeof sppToggle!=="undefined"&&sppToggle) sppToggle.checked=false;
-      _o.safe_patch="0"; _o.patch_pin=""; _o.patch_all=""; _o.patch_system=""; _o.patch_vendor=""; _o.patch_boot=""; _o.spoof_patch_props="0"; }
-    else if(m==="safe"){ deferBg('sh '+shq(STORE)+' set safe_patch 1; sh '+shq(STORE)+' set patch_pin ""; sh "'+MOD+'/sync_patch.sh" boot'); if(_safeEl)_safeEl.checked=true; if(_pinEl)_pinEl.value="";
-      _o.safe_patch="1"; _o.patch_pin=""; }
-    else { var _allEl=document.getElementById("patchAllInp"); var raw=((_pinEl?_pinEl.value:"")||(_allEl?_allEl.value:"")||"").trim(); _n=normPatch(raw);
-      if(!_n){ toast(tr("patch_bad","Use YYYY-MM-DD, or auto"),3500); return; }
-      deferBg('sh '+shq(STORE)+' set safe_patch 1; sh '+shq(STORE)+' set patch_pin '+shq(_n)+'; sh "'+MOD+'/sync_patch.sh" boot'); if(_safeEl)_safeEl.checked=true; if(_pinEl)_pinEl.value=_n;
-      _o.safe_patch="1"; _o.patch_pin=_n; }
-    patchModePaint(_o);
-    toast(tr("t_applied_next","Applied on next refresh"),2200); });
-  var patchAllBtn=document.getElementById("patchAllBtn");
-  if(patchAllBtn) patchAllBtn.addEventListener("click",function(){ var el=document.getElementById("patchAllInp"); var raw=(el.value||"").trim(); var n=raw?normPatch(raw):"";
-    if(raw&&!n){ toast(tr("patch_bad","Use YYYY-MM-DD, or auto"),3500); return; }
-    el.value=n;
-    deferBg('sh '+shq(STORE)+' set patch_all '+shq(n)+'; sh "'+MOD+'/sync_patch.sh" boot');
-    toast(n?(tr("getp_ok","Security patch set:")+" "+n):tr("t_applied_next","Applied on next refresh"),3500); });
-  var patchFill=document.getElementById("patchFill"); if(patchFill) patchFill.addEventListener("click",function(){
-    ksuExec('for f in '+shq(MOD+"/custom.pif.prop")+' '+shq(MOD+"/pif.prop")+' '+shq(CFG+"/custom.pif.prop")+' '+shq(CFG+"/pif.prop")+'; do [ -s "$f" ] && { v=$(grep -m1 \'^SECURITY_PATCH=\' "$f" | cut -d= -f2-); [ -n "$v" ] && { echo "$v"; break; }; }; done').then(function(r){
-      var n=normPatch((r.stdout||"").trim()); if(!n){ toast(tr("getp_none","No patch in the active fingerprint"),3500); return; }
-      qa('#patchModal .inp').forEach(function(i){ i.value=n; });
-      deferBg('sh '+shq(STORE)+' set patch_system '+shq(n)+'; sh '+shq(STORE)+' set patch_vendor '+shq(n)+'; sh '+shq(STORE)+' set patch_boot '+shq(n)+'; sh '+shq(MOD+"/sync_patch.sh")+' boot');
-      toast(tr("getp_ok","Security patch set:")+" "+n,3500);
-    });
-  });
-  [appsModal,patchModal].forEach(function(md){ if(md) md.addEventListener("click",function(e){ if(e.target===md){ if(menu) menu.hidden=true; closeM(md); } }); });
+  if(appsModal) appsModal.addEventListener("click",function(e){ if(e.target===appsModal){ if(menu) menu.hidden=true; closeM(appsModal); } });
 
   // ---- check interval editor ----
   var ivModal=document.getElementById("ivModal"),ivInput=document.getElementById("ivInput");
@@ -868,7 +934,7 @@
   var fmSortKey=(function(){ try{ var s=localStorage.getItem("fm_skey"); return /^(name|date|size|type)$/.test(s||"")?s:"name"; }catch(e){ return "name"; } })();
   var fmSortDir=(function(){ try{ var s=localStorage.getItem("fm_sdir"); return (s==="asc"||s==="desc")?s:"asc"; }catch(e){ return "asc"; } })();
   var fmXml=(function(){ try{ return localStorage.getItem("fm_xml")!=="0"; }catch(e){ return true; } })();
-  function fmExts(){ return (fmMode==="pif"||fmMode==="kbjson")?[".json",".prop"]:[".xml"]; }
+  function fmExts(){ if(fmMode==="pif") return [".json",".prop"]; if(fmMode==="kbjson") return [".xml",".json"]; return [".xml"]; }
   function fmMatchExt(nm){ nm=String(nm).toLowerCase(); var e=fmExts(); for(var i=0;i<e.length;i++){ if(nm.slice(-e[i].length)===e[i]) return true; } return false; }
   function fmExtOf(n){ n=String(n); var i=n.lastIndexOf("."); return i>0?n.slice(i+1).toLowerCase():""; }
   function fmCmp(a,b){ var r;
@@ -909,7 +975,7 @@
     qa("button[data-f]",fmFilterMenu).forEach(function(b){ var on=(b.dataset.f==="ext")===fmXml; b.classList.toggle("on",on);
       var c=b.querySelector(".fmck"); if(c) c.innerHTML=on?CHK2:""; }); }
   function fmCloseMenus(){ if(fmSortMenu) fmSortMenu.hidden=true; if(fmFilterMenu) fmFilterMenu.hidden=true; }
-  function fmOpen(mode){ fmMode=(typeof mode==="string")?mode:"ck"; fmTitle.textContent=(fmMode==="pif")?tr("fm_sel_fp","Select fingerprint"):(fmMode==="kbjson"?tr("kb_ent_imp","Import sources"):tr("fm_sel_kb","Select keybox")); fmCloseMenus(); fmSyncSort(); fmSyncFilter(); fmPath=fmSaved||FM_START; openM(fmModal); fmList.innerHTML='<div class="card"><div class="empty" style="display:block">…</div></div>'; fmNav(); }
+  function fmOpen(mode){ fmMode=(typeof mode==="string")?mode:"ck"; fmTitle.textContent=(fmMode==="pif")?tr("fm_sel_fp","Select fingerprint"):(fmMode==="kbjson"?tr("kb_ent_imp","Import keybox (.xml) / sources (.json)"):tr("fm_sel_kb","Select keybox")); fmCloseMenus(); fmSyncSort(); fmSyncFilter(); fmPath=fmSaved||FM_START; openM(fmModal); fmList.innerHTML='<div class="card"><div class="empty" style="display:block">…</div></div>'; fmNav(); }
   // header icons: tap to drop each popup (only one open at a time)
   var fmSortBtn=document.getElementById("fmSortBtn"); if(fmSortBtn) fmSortBtn.addEventListener("click",function(e){ e.stopPropagation(); if(fmFilterMenu) fmFilterMenu.hidden=true; if(fmSortMenu) fmSortMenu.hidden=!fmSortMenu.hidden; });
   var fmFilterBtn=document.getElementById("fmFilterBtn"); if(fmFilterBtn) fmFilterBtn.addEventListener("click",function(e){ e.stopPropagation(); if(fmSortMenu) fmSortMenu.hidden=true; if(fmFilterMenu) fmFilterMenu.hidden=!fmFilterMenu.hidden; });
@@ -928,13 +994,27 @@
   fmModal.addEventListener("click",function(e){ if(e.target===fmModal) closeM(fmModal); });
   fmPathEl.addEventListener("click",function(e){ var s=e.target.closest(".fmseg"); if(s&&s.getAttribute("data-p")!==fmPath){ fmPath=s.getAttribute("data-p"); fmNav(); } });
   fmList.addEventListener("click",function(e){ var it=e.target.closest(".appitem"); if(!it) return; var name=it.getAttribute("data-name"); if(name===".."){ fmBack(); return; } var np=(fmPath==="/"?"":fmPath)+"/"+name; if(it.getAttribute("data-dir")==="1"){ fmPath=np; fmNav(); } else fmChoose(np,name); });
+  function kbImportLocalXml(path,name){
+    ksuExec("cat "+shq(path)).then(function(r){
+      var txt=r.stdout||"";
+      if(!/^\s*</.test(txt)||!/AndroidAttestation|Keybox/i.test(txt)){ toast(tr("ck_bad","Not a valid keybox"),3500); closeM(fmModal); return; }
+      var fn=name.replace(/[^A-Za-z0-9._-]/g,"_"); if(!/\.xml$/i.test(fn)) fn+=".xml"; if(fn.toLowerCase()==="keybox.xml") fn="imported_"+fn;
+      var MAN=AS+"/imported";
+      ksuExec("mkdir -p "+shq(CFG)+" && cp -f "+shq(path)+" "+shq(CFG+"/"+fn)+" && chmod 600 "+shq(CFG+"/"+fn)+" && ( grep -qxF "+shq(fn)+" "+shq(MAN)+" 2>/dev/null || printf '%s\\n' "+shq(fn)+" >> "+shq(MAN)+" )").then(function(w){
+        if(w.errno!==0){ toast(tr("kb_ent_imp_err","Import failed"),3500); closeM(fmModal); return; }
+        closeM(fmModal); kbLibActivate(CFG+"/"+fn,fn);
+      });
+    });
+  }
   function fmChoose(path,name){
     if(fmMode==="kbjson"){
-      ksuExec("cat "+shq(path)).then(function(r){ try{ var t=JSON.parse(r.stdout||""); if(!t||t.metadata!=="alwaysstrong_custom_keybox_config"||!Array.isArray(t.entries)) throw 0;
-        var map=new Map(kbEntries().map(function(e){ return [e.name,e]; }));
-        t.entries.forEach(function(e){ if(e&&e.name&&e.url) map.set(String(e.name),{name:String(e.name),url:String(e.url),fmt:e.fmt==="xxd"?"xxd":"plain"}); });
-        kbEntriesSave(Array.from(map.values())); renderKbEntries(); closeM(fmModal); toast(tr("kb_ent_imp_ok","Sources imported"),3000);
-      }catch(x){ toast(tr("kb_ent_imp_err","Import failed"),3500); closeM(fmModal); } });
+      ksuExec("cat "+shq(path)).then(function(r){ var raw=r.stdout||""; var txt=raw.replace(/^\uFEFF/,"").replace(/^\s+/,"");
+        if(txt.charAt(0)==="<"){ kbImportLocalXml(path,name); return; }
+        try{ var t=JSON.parse(txt); if(!t||t.metadata!=="alwaysstrong_custom_keybox_config"||!Array.isArray(t.entries)) throw 0;
+          var map=new Map(kbEntries().map(function(e){ return [e.name,e]; }));
+          t.entries.forEach(function(e){ if(e&&e.name&&e.url&&/^https:\/\//.test(String(e.url))) map.set(String(e.name),{name:String(e.name),url:String(e.url),fmt:e.fmt==="xxd"?"xxd":"plain"}); });
+          kbEntriesSave(Array.from(map.values())); renderKbEntries(); closeM(fmModal); toast(tr("kb_ent_imp_ok","Sources imported"),3000);
+        }catch(x){ toast(tr("kb_ent_imp_err","Import failed"),3500); closeM(fmModal); } });
       return;
     }
     if(fmMode==="pif"){
@@ -1026,6 +1106,45 @@
     hi:{pi_kicker:"Play Integrity",hero_lead:"दिखते",hero_strong:"मज़बूत।",vd_strong:"इस डिवाइस पर सभी जाँच पास हुईं",vd_device:"डिवाइस इंटीग्रिटी पास, strong नहीं",vd_basic:"केवल बेसिक इंटीग्रिटी पास",vd_fail:"इंटीग्रिटी जाँच विफल हो रही हैं",vd_wait:"डिवाइस इंटीग्रिटी जाँची जा रही…",run_action:"Action चलाएँ",recheck:"फिर जाँचें",run_running:"चल रहा…",run_started:"Action शुरू हुआ…",run_done:"Action पूरा · फिर जाँच",rechecking:"जाँच हो रही…"}
   };
   Object.keys(AS_I_EXTRA).forEach(function(code){ if(!AS_I[code]) return; Object.keys(AS_I_EXTRA[code]).forEach(function(k){ if(!AS_I[code][k]) AS_I[code][k]=AS_I_EXTRA[code][k]; }); });
+  // Advanced → Property spoofing.
+  var AS_I_PROP={
+    en:{prop_spoof:"Property spoofing",psp_t:"Spoof system properties",psp_s:"Spoof some system properties",psp_os_t:"Spoof OS security patch level property",psp_vendor_t:"Spoof vendor security patch level property",psp_on:"Applied · reboot to restore real values",psp_off:"Off · reboot to restore real values"},
+    tr:{prop_spoof:"Özellik taklidi",psp_t:"Sistem özelliklerini taklit et",psp_s:"Bazı sistem özelliklerini taklit et",psp_os_t:"OS güvenlik yaması düzeyi özelliğini taklit et",psp_vendor_t:"Satıcı güvenlik yaması düzeyi özelliğini taklit et",psp_on:"Uygulandı · gerçek değerler için yeniden başlatın",psp_off:"Kapalı · gerçek değerler için yeniden başlatın"},
+    ru:{prop_spoof:"Подмена свойств",psp_t:"Подменить системные свойства",psp_s:"Подменить некоторые системные свойства",psp_os_t:"Подменить свойство уровня исправлений ОС",psp_vendor_t:"Подменить свойство уровня исправлений вендора",psp_on:"Применено · для возврата значений перезагрузите",psp_off:"Выключено · для возврата значений перезагрузите"},
+    es:{prop_spoof:"Suplantación de propiedades",psp_t:"Suplantar propiedades del sistema",psp_s:"Suplantar algunas propiedades del sistema",psp_os_t:"Suplantar propiedad del nivel de parche de seguridad del SO",psp_vendor_t:"Suplantar propiedad del nivel de parche de seguridad del fabricante",psp_on:"Aplicado · reinicia para restaurar los valores reales",psp_off:"Desactivado · reinicia para restaurar los valores reales"},
+    pt:{prop_spoof:"Simulação de propriedades",psp_t:"Simular propriedades do sistema",psp_s:"Simular algumas propriedades do sistema",psp_os_t:"Simular propriedade do nível de patch de segurança do SO",psp_vendor_t:"Simular propriedade do nível de patch de segurança do fornecedor",psp_on:"Aplicado · reinicie para restaurar os valores reais",psp_off:"Desativado · reinicie para restaurar os valores reais"},
+    de:{prop_spoof:"Eigenschafts-Spoofing",psp_t:"Systemeigenschaften fälschen",psp_s:"Einige Systemeigenschaften fälschen",psp_os_t:"OS-Sicherheitspatch-Eigenschaft fälschen",psp_vendor_t:"Hersteller-Sicherheitspatch-Eigenschaft fälschen",psp_on:"Übernommen · zum Wiederherstellen neu starten",psp_off:"Aus · zum Wiederherstellen neu starten"},
+    fr:{prop_spoof:"Usurpation de propriétés",psp_t:"Usurper les propriétés système",psp_s:"Usurper certaines propriétés système",psp_os_t:"Usurper la propriété du niveau de patch de sécurité de l’OS",psp_vendor_t:"Usurper la propriété du niveau de patch de sécurité du fournisseur",psp_on:"Appliqué · redémarrez pour restaurer les vraies valeurs",psp_off:"Désactivé · redémarrez pour restaurer les vraies valeurs"},
+    it:{prop_spoof:"Spoofing proprietà",psp_t:"Spoof proprietà di sistema",psp_s:"Spoof di alcune proprietà di sistema",psp_os_t:"Spoof proprietà livello patch di sicurezza OS",psp_vendor_t:"Spoof proprietà livello patch di sicurezza vendor",psp_on:"Applicato · riavvia per ripristinare i valori reali",psp_off:"Disattivato · riavvia per ripristinare i valori reali"},
+    id:{prop_spoof:"Pemalsuan properti",psp_t:"Palsukan properti sistem",psp_s:"Palsukan beberapa properti sistem",psp_os_t:"Palsukan properti level patch keamanan OS",psp_vendor_t:"Palsukan properti level patch keamanan vendor",psp_on:"Diterapkan · mulai ulang untuk memulihkan nilai asli",psp_off:"Nonaktif · mulai ulang untuk memulihkan nilai asli"},
+    vi:{prop_spoof:"Giả lập thuộc tính",psp_t:"Giả lập thuộc tính hệ thống",psp_s:"Giả lập một số thuộc tính hệ thống",psp_os_t:"Giả lập thuộc tính mức vá bảo mật OS",psp_vendor_t:"Giả lập thuộc tính mức vá bảo mật nhà cung cấp",psp_on:"Đã áp dụng · khởi động lại để khôi phục giá trị thật",psp_off:"Đã tắt · khởi động lại để khôi phục giá trị thật"},
+    ar:{prop_spoof:"انتحال الخصائص",psp_t:"انتحال خصائص النظام",psp_s:"انتحال بعض خصائص النظام",psp_os_t:"انتحال خاصية مستوى ترقيع أمان النظام",psp_vendor_t:"انتحال خاصية مستوى ترقيع أمان الشركة المصنعة",psp_on:"تم التطبيق · أعد التشغيل لاستعادة القيم الحقيقية",psp_off:"متوقف · أعد التشغيل لاستعادة القيم الحقيقية"},
+    zh:{prop_spoof:"属性伪装",psp_t:"伪装系统属性",psp_s:"伪装部分系统属性",psp_os_t:"伪装操作系统安全补丁级别属性",psp_vendor_t:"伪装厂商安全补丁级别属性",psp_on:"已应用 · 重启后恢复真实值",psp_off:"已关闭 · 重启后恢复真实值"},
+    ja:{prop_spoof:"プロパティ偽装",psp_t:"システムプロパティを偽装",psp_s:"一部のシステムプロパティを偽装",psp_os_t:"OS セキュリティパッチレベルのプロパティを偽装",psp_vendor_t:"ベンダーセキュリティパッチレベルのプロパティを偽装",psp_on:"適用しました · 元の値に戻すには再起動",psp_off:"オフ · 元の値に戻すには再起動"},
+    ko:{prop_spoof:"속성 스푸핑",psp_t:"시스템 속성 스푸핑",psp_s:"일부 시스템 속성 스푸핑",psp_os_t:"OS 보안 패치 수준 속성 스푸핑",psp_vendor_t:"공급업체 보안 패치 수준 속성 스푸핑",psp_on:"적용됨 · 실제 값으로 되돌리려면 재부팅하세요",psp_off:"꺼짐 · 실제 값으로 되돌리려면 재부팅하세요"},
+    hi:{prop_spoof:"प्रॉपर्टी स्पूफ़िंग",psp_t:"सिस्टम प्रॉपर्टी स्पूफ़ करें",psp_s:"कुछ सिस्टम प्रॉपर्टी स्पूफ़ करें",psp_os_t:"OS सुरक्षा पैच स्तर प्रॉपर्टी स्पूफ़ करें",psp_vendor_t:"वेंडर सुरक्षा पैच स्तर प्रॉपर्टी स्पूफ़ करें",psp_on:"लागू हुआ · असली मान बहाल करने के लिए रीबूट करें",psp_off:"बंद · असली मान बहाल करने के लिए रीबूट करें"}
+  };
+  Object.keys(AS_I_PROP).forEach(function(code){ if(!AS_I[code]) return; Object.keys(AS_I_PROP[code]).forEach(function(k){ if(!AS_I[code][k]) AS_I[code][k]=AS_I_PROP[code][k]; }); });
+  // Per-partition security patch UI. Overrides the older property-spoof strings
+  // and is applied after AS_I_PROP so it wins even when a key already exists.
+  var AS_I_PATCH={
+    en:{psp_t:"Spoof build & boot props",psp_s:"Build, verified boot & debug props; does not touch security_patch.txt",psp_os_t:"Spoof system security patch",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"Spoof vendor security patch",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"Spoof boot security patch",psp_boot_s:"security_patch.txt: boot · no Android property",pm_manual:"Manual",psp_mode:"Mode",psp_desc:"Choose Auto to follow the active fingerprint, or Manual to set a custom date. Switching it off restores the fingerprint date.",psp_custom_date:"Custom date",psp_custom_date_s:"YYYY-MM-DD · used only in Manual mode",psp_save_note:"Saving enables spoofing for this partition and applies the new date.",psp_saved:"Security patch applied"},
+    tr:{psp_t:"Build ve boot özelliklerini taklit et",psp_s:"Build, doğrulanmış boot ve hata ayıklama özellikleri; security_patch.txt'ye dokunmaz",psp_os_t:"Sistem güvenlik yamasını taklit et",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"Satıcı güvenlik yamasını taklit et",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"Boot güvenlik yamasını taklit et",psp_boot_s:"security_patch.txt: boot · Android özelliği yok",pm_manual:"Manuel",psp_mode:"Mod",psp_desc:"Aktif fingerprint'i izlemek için Otomatik, özel tarih için Manuel seçin. Kapatmak fingerprint tarihini geri getirir.",psp_custom_date:"Özel tarih",psp_custom_date_s:"YYYY-AA-GG · yalnızca Manuel modda",psp_save_note:"Kaydetmek bu bölüm için taklidi açar ve yeni tarihi uygular.",psp_saved:"Güvenlik yaması uygulandı"},
+    ru:{psp_t:"Подменить свойства сборки и загрузки",psp_s:"Свойства сборки, проверенной загрузки и отладки; не меняет security_patch.txt",psp_os_t:"Подменить системный уровень исправлений",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"Подменить уровень исправлений вендора",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"Подменить уровень исправлений загрузки",psp_boot_s:"security_patch.txt: boot · нет свойства Android",pm_manual:"Вручную",psp_mode:"Режим",psp_desc:"Выберите «Авто», чтобы следовать активному fingerprint, или «Вручную», чтобы задать свою дату. Отключение возвращает дату fingerprint.",psp_custom_date:"Своя дата",psp_custom_date_s:"ГГГГ-ММ-ДД · только в ручном режиме",psp_save_note:"Сохранение включает подмену для этого раздела и применяет новую дату.",psp_saved:"Уровень исправлений применён"},
+    es:{psp_t:"Suplantar props de build y boot",psp_s:"Props de build, arranque verificado y depuración; no toca security_patch.txt",psp_os_t:"Suplantar parche de seguridad del sistema",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"Suplantar parche de seguridad del fabricante",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"Suplantar parche de seguridad de arranque",psp_boot_s:"security_patch.txt: boot · sin propiedad Android",pm_manual:"Manual",psp_mode:"Modo",psp_desc:"Elige Auto para seguir el fingerprint activo o Manual para fijar una fecha. Desactivarlo restaura la fecha del fingerprint.",psp_custom_date:"Fecha personalizada",psp_custom_date_s:"AAAA-MM-DD · solo en modo Manual",psp_save_note:"Guardar activa la suplantación de esta partición y aplica la nueva fecha.",psp_saved:"Parche de seguridad aplicado"},
+    pt:{psp_t:"Simular props de build e boot",psp_s:"Props de build, boot verificado e depuração; não altera security_patch.txt",psp_os_t:"Simular patch de segurança do sistema",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"Simular patch de segurança do fornecedor",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"Simular patch de segurança de boot",psp_boot_s:"security_patch.txt: boot · sem propriedade Android",pm_manual:"Manual",psp_mode:"Modo",psp_desc:"Escolha Auto para seguir o fingerprint ativo ou Manual para definir uma data. Desativar restaura a data do fingerprint.",psp_custom_date:"Data personalizada",psp_custom_date_s:"AAAA-MM-DD · apenas no modo Manual",psp_save_note:"Salvar ativa a simulação desta partição e aplica a nova data.",psp_saved:"Patch de segurança aplicado"},
+    de:{psp_t:"Build- & Boot-Props fälschen",psp_s:"Build-, Verified-Boot- und Debug-Props; security_patch.txt bleibt unberührt",psp_os_t:"System-Sicherheitspatch fälschen",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"Hersteller-Sicherheitspatch fälschen",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"Boot-Sicherheitspatch fälschen",psp_boot_s:"security_patch.txt: boot · keine Android-Eigenschaft",pm_manual:"Manuell",psp_mode:"Modus",psp_desc:"Auto folgt dem aktiven Fingerprint, Manuell setzt ein eigenes Datum. Beim Ausschalten wird das Fingerprint-Datum wiederhergestellt.",psp_custom_date:"Benutzerdefiniertes Datum",psp_custom_date_s:"JJJJ-MM-TT · nur im manuellen Modus",psp_save_note:"Speichern aktiviert das Spoofing für diese Partition und wendet das neue Datum an.",psp_saved:"Sicherheitspatch angewendet"},
+    fr:{psp_t:"Usurper les props build et boot",psp_s:"Props de build, boot vérifié et débogage ; ne touche pas à security_patch.txt",psp_os_t:"Usurper le patch de sécurité système",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"Usurper le patch de sécurité du fabricant",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"Usurper le patch de sécurité de démarrage",psp_boot_s:"security_patch.txt: boot · aucune propriété Android",pm_manual:"Manuel",psp_mode:"Mode",psp_desc:"Choisissez Auto pour suivre le fingerprint actif ou Manuel pour définir une date. La désactivation restaure la date du fingerprint.",psp_custom_date:"Date personnalisée",psp_custom_date_s:"AAAA-MM-JJ · uniquement en mode Manuel",psp_save_note:"Enregistrer active l’usurpation pour cette partition et applique la nouvelle date.",psp_saved:"Patch de sécurité appliqué"},
+    it:{psp_t:"Spoof props di build e boot",psp_s:"Props build, boot verificato e debug; non tocca security_patch.txt",psp_os_t:"Spoof patch di sicurezza di sistema",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"Spoof patch di sicurezza vendor",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"Spoof patch di sicurezza boot",psp_boot_s:"security_patch.txt: boot · nessuna proprietà Android",pm_manual:"Manuale",psp_mode:"Modalità",psp_desc:"Scegli Auto per seguire il fingerprint attivo o Manuale per impostare una data. Disattivandolo torna la data del fingerprint.",psp_custom_date:"Data personalizzata",psp_custom_date_s:"AAAA-MM-GG · solo in modalità Manuale",psp_save_note:"Il salvataggio attiva lo spoof per questa partizione e applica la nuova data.",psp_saved:"Patch di sicurezza applicata"},
+    id:{psp_t:"Palsukan props build & boot",psp_s:"Props build, boot terverifikasi & debug; tidak menyentuh security_patch.txt",psp_os_t:"Palsukan patch keamanan sistem",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"Palsukan patch keamanan vendor",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"Palsukan patch keamanan boot",psp_boot_s:"security_patch.txt: boot · tidak ada properti Android",pm_manual:"Manual",psp_mode:"Mode",psp_desc:"Pilih Auto untuk mengikuti fingerprint aktif atau Manual untuk menentukan tanggal. Menonaktifkannya mengembalikan tanggal fingerprint.",psp_custom_date:"Tanggal khusus",psp_custom_date_s:"TTTT-BB-HH · hanya di mode Manual",psp_save_note:"Menyimpan mengaktifkan pemalsuan untuk partisi ini dan menerapkan tanggal baru.",psp_saved:"Patch keamanan diterapkan"},
+    vi:{psp_t:"Giả lập props build & boot",psp_s:"Props build, boot đã xác minh & gỡ lỗi; không đụng security_patch.txt",psp_os_t:"Giả lập bản vá bảo mật hệ thống",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"Giả lập bản vá bảo mật nhà cung cấp",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"Giả lập bản vá bảo mật khởi động",psp_boot_s:"security_patch.txt: boot · không có thuộc tính Android",pm_manual:"Thủ công",psp_mode:"Chế độ",psp_desc:"Chọn Tự động để theo fingerprint hiện hành hoặc Thủ công để đặt ngày riêng. Tắt sẽ khôi phục ngày của fingerprint.",psp_custom_date:"Ngày tùy chỉnh",psp_custom_date_s:"YYYY-MM-DD · chỉ dùng ở chế độ Thủ công",psp_save_note:"Lưu sẽ bật giả lập cho phân vùng này và áp dụng ngày mới.",psp_saved:"Đã áp dụng bản vá bảo mật"},
+    ar:{psp_t:"انتحال خصائص البناء والإقلاع",psp_s:"خصائص البناء والإقلاع الموثوق والتصحيح؛ لا تمس security_patch.txt",psp_os_t:"انتحال ترقيع أمان النظام",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"انتحال ترقيع أمان الشركة المصنعة",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"انتحال ترقيع أمان الإقلاع",psp_boot_s:"security_patch.txt: boot · لا توجد خاصية Android",pm_manual:"يدوي",psp_mode:"الوضع",psp_desc:"اختر تلقائي لاتباع الـ fingerprint النشط أو يدوي لتعيين تاريخ مخصص. الإيقاف يعيد تاريخ الـ fingerprint.",psp_custom_date:"تاريخ مخصص",psp_custom_date_s:"YYYY-MM-DD · يُستخدم في الوضع اليدوي فقط",psp_save_note:"الحفظ يفعّل الانتحال لهذا القسم ويطبّق التاريخ الجديد.",psp_saved:"تم تطبيق ترقيع الأمان"},
+    zh:{psp_t:"伪装构建与启动属性",psp_s:"构建、验证启动与调试属性；不会修改 security_patch.txt",psp_os_t:"伪装系统安全补丁",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"伪装厂商安全补丁",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"伪装启动安全补丁",psp_boot_s:"security_patch.txt: boot · 无 Android 属性",pm_manual:"手动",psp_mode:"模式",psp_desc:"选择自动可跟随当前指纹，选择手动可设置自定义日期。关闭后会恢复指纹日期。",psp_custom_date:"自定义日期",psp_custom_date_s:"YYYY-MM-DD · 仅在手动模式使用",psp_save_note:"保存会为此分区开启伪装并应用新日期。",psp_saved:"安全补丁已应用"},
+    ja:{psp_t:"ビルドとブートのプロパティを偽装",psp_s:"ビルド・検証ブート・デバッグのプロパティ。security_patch.txt は変更しません",psp_os_t:"システム セキュリティパッチを偽装",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"ベンダー セキュリティパッチを偽装",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"ブート セキュリティパッチを偽装",psp_boot_s:"security_patch.txt: boot · Android プロパティなし",pm_manual:"手動",psp_mode:"モード",psp_desc:"自動は現在のフィンガープリントに従い、手動はカスタム日付を設定します。オフにするとフィンガープリントの日付に戻ります。",psp_custom_date:"カスタム日付",psp_custom_date_s:"YYYY-MM-DD · 手動モードのみ",psp_save_note:"保存するとこのパーティションの偽装が有効になり、新しい日付が適用されます。",psp_saved:"セキュリティパッチを適用しました"},
+    ko:{psp_t:"빌드 및 부팅 속성 스푸핑",psp_s:"빌드, 검증된 부팅 및 디버그 속성; security_patch.txt는 변경하지 않음",psp_os_t:"시스템 보안 패치 스푸핑",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"공급업체 보안 패치 스푸핑",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"부팅 보안 패치 스푸핑",psp_boot_s:"security_patch.txt: boot · Android 속성 없음",pm_manual:"수동",psp_mode:"모드",psp_desc:"자동은 활성 지문을 따르고 수동은 사용자 지정 날짜를 설정합니다. 끄면 지문 날짜로 복원됩니다.",psp_custom_date:"사용자 지정 날짜",psp_custom_date_s:"YYYY-MM-DD · 수동 모드에서만 사용",psp_save_note:"저장하면 이 파티션의 스푸핑이 활성화되고 새 날짜가 적용됩니다.",psp_saved:"보안 패치가 적용됨"},
+    hi:{psp_t:"बिल्ड और बूट प्रॉपर्टी स्पूफ़ करें",psp_s:"बिल्ड, सत्यापित बूट और डीबग प्रॉपर्टी; security_patch.txt को नहीं छूता",psp_os_t:"सिस्टम सुरक्षा पैच स्पूफ़ करें",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"वेंडर सुरक्षा पैच स्पूफ़ करें",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"बूट सुरक्षा पैच स्पूफ़ करें",psp_boot_s:"security_patch.txt: boot · कोई Android प्रॉपर्टी नहीं",pm_manual:"मैनुअल",psp_mode:"मोड",psp_desc:"सक्रिय fingerprint का अनुसरण करने के लिए ऑटो, या कस्टम तिथि के लिए मैनुअल चुनें। बंद करने पर fingerprint की तिथि वापस आ जाती है।",psp_custom_date:"कस्टम तिथि",psp_custom_date_s:"YYYY-MM-DD · केवल मैनुअल मोड में",psp_save_note:"सहेजने पर इस पार्टिशन की स्पूफ़िंग चालू होती है और नई तिथि लागू होती है।",psp_saved:"सुरक्षा पैच लागू हुआ"}
+  };
+  Object.keys(AS_I_PATCH).forEach(function(code){ if(!AS_I[code]) return; Object.keys(AS_I_PATCH[code]).forEach(function(k){ AS_I[code][k]=AS_I_PATCH[code][k]; }); });
   var AS_RTL={ar:1,he:1,fa:1,ur:1};
   var AS_NAMES={en:"English",tr:"Türkçe",ru:"Русский",es:"Español",pt:"Português",de:"Deutsch",fr:"Français",it:"Italiano",id:"Bahasa Indonesia",vi:"Tiếng Việt",ar:"العربية",zh:"中文",ja:"日本語",ko:"한국어",hi:"हिन्दी"};
   function i18nPick(){ try{ var s=localStorage.getItem("as_lang"); if(s&&AS_I[s]) return s; }catch(e){}
@@ -1098,49 +1217,13 @@
   var langBtn=document.getElementById("langBtn"); if(langBtn) langBtn.addEventListener("click",function(){ buildLangList(); openM(langModal); });
   applyTheme();
 
-  // ---- accent color (per-theme palettes, persisted) ----
-  var ACC_SHARED={bg:"--hero-bg",ink:"--hero-ink",sub:"--hero-sub",bd:"--hero-bd",sh:"--hero-sh",core:"--hero-core",coreInk:"--hero-core-ink",chip:"--hero-chip",chipBd:"--hero-chip-bd",glow:"--hero-glow",shape:"--hero-shape",bA:"--bloom-a",bB:"--bloom-b",bC:"--bloom-c",bD:"--bloom-d",bSh:"--bloom-shadow",brandBg:"--brand-bg",brandInk:"--brand-ink",sparkFill:"--spark-fill"};
-  var ACC_MODE={accent:"--accent",soft:"--a-soft",inkOn:"--accent-ink",sh:"--accent-sh",btnBg:"--btn-bg",btnInk:"--btn-ink",btnSh:"--btn-sh",navBg:"--nav-active",navBd:"--nav-active-bd",navInk:"--nav-active-ink",navSh:"--nav-active-sh",dot:"--dot",g1:"--glow1",g2:"--glow2",g3:"--glow3"};
-  var ACCENTS={
-    green:{
-      hero:{bg:"#a8efd1",ink:"#082f24",sub:"#22624f",bd:"#0e3a2c",sh:"#0e3a2c",core:"#0b3d2e",coreInk:"#a7f7dd",chip:"rgba(255,253,246,.82)",chipBd:"#2b725c",glow:"rgba(212,248,255,.7)",shape:"rgba(255,247,226,.55)",bA:"#b9f7df",bB:"#95e8e2",bC:"#8cccff",bD:"#ffb9a2",bSh:"#0b3d2e",brandBg:"#0b3d2e",brandInk:"#8ff3d0",sparkFill:"#ff8668"},
-      L:{accent:"#0f7a5c",soft:"#b9f2db",inkOn:"#fffdf8",sh:"#0b3d2e",btnBg:"#0b3d2e",btnInk:"#f4fff9",btnSh:"#f78566",navBg:"#a8efd1",navBd:"#0e3a2c",navInk:"#082e24",navSh:"#f78566",dot:"#173f32",g1:"rgba(165,233,255,.42)",g2:"rgba(255,196,159,.5)",g3:"rgba(202,188,255,.35)"},
-      D:{accent:"#45d6a5",soft:"#123b2e",inkOn:"#04241a",sh:"#020806",btnBg:"#a8efd1",btnInk:"#06231b",btnSh:"#ff8a6d",navBg:"#a8efd1",navBd:"#0b3327",navInk:"#082e24",navSh:"#f78566",dot:"#8fe8c7",g1:"rgba(80,180,220,.12)",g2:"rgba(255,150,110,.12)",g3:"rgba(150,130,255,.10)"}
-    },
-    blue:{
-      hero:{bg:"#b6e2ff",ink:"#082c47",sub:"#245a80",bd:"#0e3654",sh:"#0e3654",core:"#0f3d66",coreInk:"#c8edff",chip:"rgba(255,253,246,.84)",chipBd:"#2e6a99",glow:"rgba(255,226,184,.66)",shape:"rgba(255,247,226,.52)",bA:"#c7ecff",bB:"#8ed2ff",bC:"#98b8ff",bD:"#ffc3a5",bSh:"#0f3d66",brandBg:"#0f3659",brandInk:"#9cd6ff",sparkFill:"#ffb168"},
-      L:{accent:"#1b5fd6",soft:"#dbeaff",inkOn:"#fffdf8",sh:"#0c2e74",btnBg:"#103f6e",btnInk:"#f4fbff",btnSh:"#ff9a76",navBg:"#b6e2ff",navBd:"#0e3654",navInk:"#082c47",navSh:"#ff9a76",dot:"#163a5c",g1:"rgba(169,219,255,.5)",g2:"rgba(255,196,159,.46)",g3:"rgba(188,204,255,.4)"},
-      D:{accent:"#6fa9ff",soft:"#132b4a",inkOn:"#041a33",sh:"#020b18",btnBg:"#a3d8ff",btnInk:"#06233d",btnSh:"#ff9a76",navBg:"#a3d8ff",navBd:"#0b2d4a",navInk:"#06233d",navSh:"#ff9a76",dot:"#8dcaff",g1:"rgba(80,170,240,.14)",g2:"rgba(255,150,110,.11)",g3:"rgba(120,160,255,.13)"}
-    },
-    purple:{
-      hero:{bg:"#ddceff",ink:"#2a1648",sub:"#5d3e8f",bd:"#38205c",sh:"#38205c",core:"#422469",coreInk:"#ebdfff",chip:"rgba(255,253,246,.84)",chipBd:"#6f4da0",glow:"rgba(255,214,190,.66)",shape:"rgba(255,247,226,.52)",bA:"#e9deff",bB:"#c6b1ff",bC:"#ffaad8",bD:"#ffd79b",bSh:"#422469",brandBg:"#38205c",brandInk:"#dac7ff",sparkFill:"#ffc266"},
-      L:{accent:"#6a3fd4",soft:"#ece5ff",inkOn:"#fffdf8",sh:"#3a1e85",btnBg:"#43246f",btnInk:"#fbf5ff",btnSh:"#ffc46b",navBg:"#ddceff",navBd:"#38205c",navInk:"#2a1648",navSh:"#ffc46b",dot:"#2f2250",g1:"rgba(207,188,255,.5)",g2:"rgba(255,196,159,.46)",g3:"rgba(180,220,255,.42)"},
-      D:{accent:"#b39cff",soft:"#2b2148",inkOn:"#1a1038",sh:"#0d071a",btnBg:"#d9c8ff",btnInk:"#27124c",btnSh:"#ffc46b",navBg:"#d9c8ff",navBd:"#2c1a52",navInk:"#27124c",navSh:"#ffc46b",dot:"#b9a5ff",g1:"rgba(150,120,255,.16)",g2:"rgba(255,150,170,.11)",g3:"rgba(110,170,255,.12)"}
-    },
-    orange:{
-      hero:{bg:"#ffd4aa",ink:"#4a2708",sub:"#885322",bd:"#653c12",sh:"#653c12",core:"#6e3d0c",coreInk:"#ffe5c0",chip:"rgba(255,253,246,.86)",chipBd:"#a36a2e",glow:"rgba(188,235,255,.7)",shape:"rgba(255,247,226,.5)",bA:"#ffe4c2",bB:"#ffc58f",bC:"#ffb18d",bD:"#ffe68f",bSh:"#6e3d0c",brandBg:"#6e3d0c",brandInk:"#ffe0b8",sparkFill:"#5fd6c4"},
-      L:{accent:"#b85f00",soft:"#ffe6cc",inkOn:"#fffdf8",sh:"#6b3700",btnBg:"#7a3f08",btnInk:"#fff9f0",btnSh:"#2f9482",navBg:"#ffd4aa",navBd:"#653c12",navInk:"#4a2708",navSh:"#2f9482",dot:"#4b2e12",g1:"rgba(255,208,158,.55)",g2:"rgba(188,235,255,.42)",g3:"rgba(255,236,176,.4)"},
-      D:{accent:"#ffb35c",soft:"#3e2c16",inkOn:"#3a2005",sh:"#120a02",btnBg:"#ffd09a",btnInk:"#451f02",btnSh:"#48b3a0",navBg:"#ffd09a",navBd:"#4b2a09",navInk:"#451f02",navSh:"#48b3a0",dot:"#ffc27a",g1:"rgba(255,160,80,.14)",g2:"rgba(120,200,190,.10)",g3:"rgba(255,210,120,.10)"}
-    },
-    red:{
-      hero:{bg:"#ffd0cf",ink:"#4c1218",sub:"#873a42",bd:"#6b1e27",sh:"#6b1e27",core:"#731d28",coreInk:"#ffe1e3",chip:"rgba(255,253,246,.86)",chipBd:"#aa4854",glow:"rgba(255,227,180,.66)",shape:"rgba(255,247,226,.52)",bA:"#ffe0e4",bB:"#ffb8c0",bC:"#ff9d8f",bD:"#ffd18a",bSh:"#731d28",brandBg:"#6b1e27",brandInk:"#ffd3d5",sparkFill:"#ffd36a"},
-      L:{accent:"#c8383f",soft:"#ffe1e1",inkOn:"#fffdf8",sh:"#711820",btnBg:"#7d1d29",btnInk:"#fff7f7",btnSh:"#dda53d",navBg:"#ffd0cf",navBd:"#6b1e27",navInk:"#4c1218",navSh:"#dda53d",dot:"#4f1a20",g1:"rgba(255,195,195,.52)",g2:"rgba(255,214,160,.42)",g3:"rgba(220,200,255,.35)"},
-      D:{accent:"#ff8b8e",soft:"#3d1c1f",inkOn:"#3b0d10",sh:"#140405",btnBg:"#ffb9bc",btnInk:"#450d12",btnSh:"#e6aa47",navBg:"#ffb9bc",navBd:"#4c1319",navInk:"#450d12",navSh:"#e6aa47",dot:"#ff9da2",g1:"rgba(255,100,110,.14)",g2:"rgba(255,180,100,.10)",g3:"rgba(160,140,255,.10)"}
-    }
-  };
-  var curAccent="green"; try{ var _sa=localStorage.getItem("as_accent"); if(_sa&&ACCENTS[_sa]) curAccent=_sa; }catch(e){}
-  function applyAccent(name){ if(!ACCENTS[name]) name="green"; curAccent=name; var A=ACCENTS[name];
-    var _m=order[ti]; var _dark=_m==="dark"||(_m==="system"&&typeof matchMedia!=="undefined"&&matchMedia("(prefers-color-scheme:dark)").matches);
-    var _o=A.hero, _p=_dark?A.D:A.L, k;
-    for(k in ACC_SHARED){ if(_o[k]) root.style.setProperty(ACC_SHARED[k],_o[k]); }
-    for(k in ACC_MODE){ if(_p[k]) root.style.setProperty(ACC_MODE[k],_p[k]); }
-    root.style.setProperty("--hl",_p.accent); root.style.setProperty("--sw-on",_p.accent); root.style.setProperty("--sw-on-bd",_p.sh);
-    root.style.setProperty("--dot-on",_p.accent); root.style.setProperty("--spark-stroke",_o.bd);
+  // ---- accent color (palettes live in index.html so the saved accent paints before JS) ----
+  var ACCENT_NAMES=["green","blue","purple","orange","red"];
+  var curAccent="green"; try{ var _sa=localStorage.getItem("as_accent"); if(_sa&&ACCENT_NAMES.indexOf(_sa)>-1) curAccent=_sa; }catch(e){}
+  function applyAccent(name){ if(ACCENT_NAMES.indexOf(name)<0) name="green"; curAccent=name; root.setAttribute("data-accent",name);
     qa(".accdot").forEach(function(d){ var on=d.dataset.acc===name; d.classList.toggle("on",on); d.setAttribute("aria-pressed",on?"true":"false"); });
     try{ if(name==="green") localStorage.removeItem("as_accent"); else localStorage.setItem("as_accent",name); }catch(e){} }
   qa(".accdot").forEach(function(d){ d.addEventListener("click",function(){ applyAccent(d.dataset.acc); }); });
-  if(themeBtn) themeBtn.addEventListener("click",function(){ applyAccent(curAccent); });
-  if(typeof matchMedia!=="undefined"){ var _mq=matchMedia("(prefers-color-scheme:dark)"); var _onMq=function(){ applyAccent(curAccent); }; if(_mq.addEventListener) _mq.addEventListener("change",_onMq); else if(_mq.addListener) _mq.addListener(_onMq); }
   applyAccent(curAccent);
 
   // ---- status refresh helper ----
@@ -1169,14 +1252,16 @@
       var _exp=(o.kb_expires_at&&o.kb_expires_at!=="unknown")?o.kb_expires_at:o.kb_expires;
       if(_exp&&_exp!=="unknown") parts.push(tr("doc_expires","expires")+" "+_exp);
       else if(o.kb_age_days!=="") parts.push(o.kb_age_days+"d");
+      if(o.kb_invalid==="1"&&o.kb_invalid_reason) parts.push(o.kb_invalid_reason);
       kbSub=parts.join(" · ")||"keybox.xml";
-      if(o.kb_revoked==="1"){ kbTxt=tr("doc_revoked","Revoked"); kbCls="bad"; }
+      if(o.kb_invalid==="1"){ kbTxt=tr("doc_invalid","Invalid"); kbCls="bad"; }
+      else if(o.kb_revoked==="1"){ kbTxt=tr("doc_revoked","Revoked"); kbCls="bad"; }
       else if(o.kb_expired==="1"){ kbTxt=tr("doc_expired","Expired"); kbCls="bad"; }
       else if(o.kb_approved==="0"){ kbTxt=tr("doc_bad","Bad"); kbCls="bad"; }
       else if(o.kb_approved==="1"){ kbTxt="OK"; }
       else { kbTxt="OK"; } }
     docSet("docKbSub",kbSub); docBadge("docKbBadge",kbTxt,kbCls);
-    var fpSub=(o.fp_model||"—")+(o.fp_patch?(" · "+o.fp_patch):"")+(o.safe_patch?(" · "+tr("doc_safe","safe")+" "+o.safe_patch):"");
+    var fpSub=(o.fp_model||"—")+(o.fp_patch?(" · "+o.fp_patch):"");
     docSet("docFpSub",fpSub);
     if(o.patch_ok==="1") docBadge("docFpBadge","OK",""); else docBadge("docFpBadge",tr("doc_bad","Bad"),"bad");
     var zySub="GMS · DroidGuard";

@@ -323,8 +323,9 @@ teesim)
 esac
 
 # NOTE: the KSU WebUI Standalone APK is intentionally NOT bundled. On Magisk /
-# APatch the module downloads it fresh from GitHub on the first [Action] press
-# (see action.sh) — keeps the package small and always pulls the latest build.
+# APatch the module downloads a pinned release from GitHub on the first [Action]
+# press (see action.sh) and verifies its sha256 before installing — keeps the
+# package small without trusting an unpinned "latest" download.
 
 # ---------- Native watcher (Rust, cross-compiled via cargo-ndk) ----------
 # Compiles native/watcher/ into prebuilt/<abi>/aswatcher whenever source is
@@ -451,6 +452,29 @@ else
     green "    cached: native fetcher (4 ABIs in $ASFETCH_PREBUILT)"
 fi
 
+OPENSSL_PREBUILT="$ROOT/native/openssl/prebuilt"
+OPENSSL_ABIS=(arm64-v8a armeabi-v7a)
+
+openssl_prebuilt_sha() {
+    case "$1" in
+        arm64-v8a) echo 8c4d5a0dbdbd555f6ba4ffdeaa85a0112356cdd5cc81ad67f04960f1b9500d10 ;;
+        armeabi-v7a) echo 701d2bf4ce38f308cd4106e73b96f51682eb9aec224e4ababa2a59f0b92df9a1 ;;
+        *) return 1 ;;
+    esac
+}
+
+for abi in "${OPENSSL_ABIS[@]}"; do
+    _ossl_src="$OPENSSL_PREBUILT/$abi/openssl"
+    [[ -f "$_ossl_src" ]] || die "bundled OpenSSL missing for $abi: $_ossl_src"
+    if [[ -n "$SHA" ]]; then
+        _want=$(openssl_prebuilt_sha "$abi")
+        _got=$($SHA "$_ossl_src" | awk '{print $1}')
+        [[ "$_got" == "$_want" ]] || die "bundled OpenSSL checksum mismatch for $abi"
+    fi
+done
+unset _ossl_src _want _got
+[[ -f "$ROOT/native/openssl/LICENSE" ]] || die "bundled OpenSSL license missing"
+
 # ---------- Build one release line ----------
 # Runs once per line in $VARIANTS. The line supplies its upstream pin and file
 # lists via build.conf; the module scripts it overlays live in its ship/.
@@ -463,6 +487,7 @@ build_variant() {
 
   # reset first: a second line must not inherit the first one's settings
   local ZIP_SUFFIX="" PIF_REPO="" PIF_TAG="" PIF_ASSET="" PIF_ASSET_FILTER=""
+  local PIF_SHA256=""
   local PIF_FILES="" PIF_REQUIRED="" PIF_PATCH_PATHS=""
   local PATCH_AUTOPIF4_WGET=0 PIF_ANTITAMPER=0
   # PIF_CI_URL -> a token-free nightly.link URL to a specific CI artifact, used
@@ -478,6 +503,18 @@ build_variant() {
   # but an editor or a tarball can still hand us CRLF.
   mkdir -p "$BUILD"
   tr -d '\r' < "$VDIR/build.conf" > "$BUILD/.build.conf.$VARIANT"
+  # Validate before sourcing: every non-comment line must be a plain
+  # KEY="safe-chars-or-spaces" (or numeric) assignment. update-upstream.sh
+  # allowlists these values too; this is the second line of defence so a quote,
+  # semicolon, $(), backtick, pipe or redirect can never reach the shell.
+  _bc_re='^[[:space:]]*[A-Z][A-Z0-9_]*=("[A-Za-z0-9._/+:@ -]*"|[0-9]+)[[:space:]]*$'
+  while IFS= read -r _bc_line || [[ -n "$_bc_line" ]]; do
+      [[ "$_bc_line" =~ ^[[:space:]]*# ]] && continue
+      [[ -z "${_bc_line//[[:space:]]/}" ]] && continue
+      if [[ ! "$_bc_line" =~ $_bc_re ]]; then
+          die "$VARIANT: unsafe line in build.conf: $_bc_line"
+      fi
+  done < "$BUILD/.build.conf.$VARIANT"
   # shellcheck source=/dev/null
   source "$BUILD/.build.conf.$VARIANT"
   rm -f "$BUILD/.build.conf.$VARIANT"
@@ -521,6 +558,18 @@ build_variant() {
           || die "$PIF_REPO download failed"
   else
       green "    cached: $PIF_ASSET"
+  fi
+
+  # Verify the pinned release asset when build.conf carries a SHA-256. Local
+  # --pif-file, CI URLs and tag/asset overrides are caller-supplied, so the pin
+  # does not apply to them.
+  if [[ "$PIF_NONE" != "1" && -n "$PIF_SHA256" && -z "$PIF_FILE" && -z "$PIF_CI_URL" \
+        && -z "$PIF_TAG_OVERRIDE" && -z "$PIF_ASSET_OVERRIDE" ]]; then
+      [[ -n "$SHA" ]] || die "no sha256sum/shasum available to verify $PIF_ASSET"
+      _pif_got=$($SHA "$pif_zip" | awk '{print $1}')
+      [[ "$_pif_got" == "$PIF_SHA256" ]] \
+          || die "$PIF_ASSET sha256 mismatch (expected $PIF_SHA256, got $_pif_got) — remove the cached download in build/dl if upstream re-cut this release"
+      green "    verified sha256 $PIF_ASSET"
   fi
 
 # ---------- Stage layout ----------
@@ -737,6 +786,16 @@ for f in $PIF_REQUIRED; do
     [[ -f "$STAGE/$f" ]] \
         || die "$VARIANT: PIF zip has no $f — upstream layout changed, update module-variants/$VARIANT/build.conf"
 done
+
+# Never ship upstream's starter pif.prop as the active default. inject-s's
+# bundled pif.prop can pin an older SECURITY_PATCH (2026-10-05 in v4.9-inject-s),
+# which becomes the device's active fingerprint until the first fetch/import.
+# Seed with the same tested kodiak fallback pif_native_fetch.sh installs;
+# customize.sh normalizes its spoof flags to this engine's format.
+if [[ -f "$STAGE/pif.prop" && -s "$STAGE/pifs/kodiak.pif.prop" ]]; then
+    cp -f "$STAGE/pifs/kodiak.pif.prop" "$STAGE/pif.prop"
+    green "    seeded default pif.prop from bundled kodiak fingerprint"
+fi
 fi
 
 # 4) Stage the Rust watcher + fetcher binaries (built/cached above).
@@ -755,6 +814,15 @@ for abi in "${ASFETCH_ABIS[@]}"; do
     cp "$src" "$STAGE/bin/$abi/asfetch"
     chmod 755 "$STAGE/bin/$abi/asfetch"
 done
+for abi in "${OPENSSL_ABIS[@]}"; do
+    src="$OPENSSL_PREBUILT/$abi/openssl"
+    [[ -f "$src" ]] || die "OpenSSL binary missing for $abi"
+    mkdir -p "$STAGE/bin/$abi"
+    cp "$src" "$STAGE/bin/$abi/openssl"
+    chmod 755 "$STAGE/bin/$abi/openssl"
+done
+cp "$ROOT/native/openssl/LICENSE" "$STAGE/OPENSSL-LICENSE.txt"
+chmod 644 "$STAGE/OPENSSL-LICENSE.txt"
 
 # 5) Rewrite hard-coded /data/adb/modules/playintegrityfix references in PIF scripts
 #    to our module id (tricky_store). Done in-place on copies inside the stage.
@@ -935,10 +1003,11 @@ done
 
   # Fail the build instead of shipping a zip its installer cannot install:
   # customize.sh extracts an explicit file list, so a file missing from the
-  # stage (safe_patch.sh / pifs / doctor.sh once slipped through) breaks
+  # stage (patch_resolve.sh / pifs / doctor.sh once slipped through) breaks
   # installs silently. Assert the critical set is actually staged.
-  for _req in safe_patch.sh doctor.sh beta_pif.sh pif_native_fetch.sh sync_patch.sh \
-              import_pif.sh webroot/index.html webroot/main.js \
+  for _req in patch_resolve.sh doctor.sh doctor_watch.sh beta_pif.sh pif_native_fetch.sh sync_patch.sh \
+              property_spoof.sh import_pif.sh webroot/index.html webroot/main.js \
+              bin/arm64-v8a/openssl bin/armeabi-v7a/openssl OPENSSL-LICENSE.txt \
               pif_fallback_1.prop pif_fallback_2.prop; do
       [[ -f "$STAGE/$_req" ]] || die "staged zip is missing required file: $_req"
   done

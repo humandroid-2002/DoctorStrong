@@ -18,10 +18,12 @@ CFG=/data/adb/tricky_store
 # same-named commands), not the Android log binary.
 log() { echo "$@"; }
 
-# Source of truth: the active pif file — custom.pif.prop first (what PIF reads),
-# then pif.prop. Same order as sync_patch.sh / status_json.sh so they agree.
+# Source of truth: the active pif file — module-dir custom.pif.prop first
+# (what PIF reads), then module-dir pif.prop, then the config-dir copies.
+# Same active-first order as sync_patch.sh and status_json.sh.
 PIF=""
-for p in "$CFG/custom.pif.prop" "$CFG/pif.prop"; do
+for p in "$MODDIR/custom.pif.prop" "$MODDIR/pif.prop" \
+         "$CFG/custom.pif.prop" "$CFG/pif.prop"; do
   [ -s "$p" ] && PIF="$p" && break
 done
 
@@ -53,7 +55,6 @@ DEVICE=""
 MANUFACTURER=""
 BRAND=""
 MODEL=""
-SECURITY_PATCH=""
 
 while IFS='=' read -r key val; do
   case "$key" in
@@ -63,7 +64,6 @@ while IFS='=' read -r key val; do
     MANUFACTURER)    MANUFACTURER="$val" ;;
     BRAND)           BRAND="$val" ;;
     MODEL)           MODEL="$val" ;;
-    SECURITY_PATCH)  SECURITY_PATCH="$val" ;;
   esac
 done < "$PIF"
 
@@ -130,11 +130,9 @@ if [ -n "$FINGERPRINT" ]; then
   BUILD_DESC="${FP_PRODUCT}-${FP_BUILD_TYPE} ${FP_RELEASE} ${FP_ID} ${FP_INCREMENTAL} ${FP_TAGS}"
   set_prop ro.build.description "$BUILD_DESC"
 
-  [ -n "$SECURITY_PATCH" ] && {
-    set_prop ro.build.version.security_patch "$SECURITY_PATCH"
-    set_prop ro.vendor.build.security_patch "$SECURITY_PATCH"
-    set_prop ro.build.version.real_security_patch "$SECURITY_PATCH"
-  }
+  # Security-patch props (ro.build.version.security_patch, ro.vendor.*) are
+  # owned by property_spoof.sh / sync_patch.sh and follow their per-partition
+  # toggles, so prop_unify leaves them alone.
 
   # Scrub OEM-specific product props that would leak the real device.
   for part in odm vendor product system_ext; do

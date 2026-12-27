@@ -1,5 +1,23 @@
 # DoctorStrong changelog
 
+## v2.0.3
+
+**New**
+- **Per-partition security patch controls** — system, vendor and boot can each be enabled and set to Auto (first day of the active fingerprint's month) or Manual (exact YYYY-MM-DD). One resolver feeds `security_patch.txt`, the real `ro.*.security_patch` properties and the TEESimulator attestation config, so they always agree. The old Safe/Pinned patch modes are retired.
+- **Property spoofing panel** — Advanced now has independent toggles for build/boot/debug properties and the three patch partitions, all on by default and reversible on reboot.
+- **Strict keybox validation** — bundled OpenSSL 3.5.2 verifies keybox XML structure, certificate chain signatures, private-key match, validity dates and trusted roots; invalid keyboxes are shown with a reason instead of a false green.
+- **Event-driven Doctor watchdog** — inotifyd watches the keybox, active fingerprint, target list, patch/config files and cached revocation indexes, with a 5-minute fallback and a wakeup at keybox expiry.
+- **Keybox library import** — import local `.xml` keyboxes from the file picker and exchange HTTPS-only custom source lists (`.json`).
+
+**Fixes / improvements**
+- **Custom keyboxes are never silently replaced** — a missing, invalid, revoked or expired custom key is reported in Diagnostics, not overwritten with a fresh fetch.
+- **HTTPS everywhere** — mirror endpoints use HTTPS; asfetch upgrades HTTP retries to HTTPS and refuses redirects or retries that would downgrade HTTPS to plaintext.
+- **Fingerprint and patch consistency** — sync_patch, prop_unify, TEESimulator config, property spoofing and the WebUI read the same active PIF; patch import handles pretty-printed JSON; inject installs seed the tested Pixel 11 Pro XL fingerprint instead of upstream's stale starter.
+- **Tighter input and file handling** — PIF values and build.conf are validated/sanitized, UI file writes no longer splice content into shell heredocs, the WebUI APK download is pinned and SHA-256-verified, and collected logs omit target package names and are saved as `600`.
+- **State and installer cleanup** — state/config writes are locked and atomic; uninstall stops the watchdog and fully removes DoctorStrong/TEESimulator state; the service no longer moves TWRP/OrangeFox recovery folders or deletes `.twrps`.
+- **WebUI polish** — accent color is applied before first paint (no green flash), plus the new patch/property controls and imports translated in all 15 languages.
+- **CI / supply chain** — GitHub Actions are pinned by commit, the upstream update script validates release metadata and carries asset SHA-256 pins, and release builds verify pinned PIF archives.
+
 ## v2.0.2
 
 - Added new PIFs.

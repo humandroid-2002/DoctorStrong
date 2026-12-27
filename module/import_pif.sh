@@ -17,7 +17,6 @@ esac
 [ -z "$MODPATH" ] && MODPATH="$PWD"
 CONFIG_DIR=/data/adb/tricky_store
 [ -f "$MODPATH/as_store.sh" ] && . "$MODPATH/as_store.sh"
-[ -f "$MODPATH/safe_patch.sh" ] && . "$MODPATH/safe_patch.sh"
 export MODPATH CONFIG_DIR
 
 SRC="$1"
@@ -32,15 +31,19 @@ TMP=$(as_tmp import.pif.prop)
 FIRST=$(head -c 256 "$SRC" 2>/dev/null | tr -d ' \t\r\n' | cut -c1)
 if [ "$FIRST" = "{" ]; then
     : > "$TMP"
+    # Pretty-printed JSON spans lines; flatten layout newlines/tabs (raw newlines
+    # cannot occur inside JSON strings) so single-line and multi-line files parse
+    # the same. Extracted values are printed with printf, never evaluated.
+    FLAT=$(tr '\r\n\t' '   ' < "$SRC" 2>/dev/null)
     # "KEY":"value"  (string values, incl. FINGERPRINT / *.security_patch)
-    grep -oE '"[A-Za-z0-9_.*]+"[[:space:]]*:[[:space:]]*"[^"]*"' "$SRC" | \
+    printf '%s' "$FLAT" | grep -oE '"[A-Za-z0-9_.*]+"[[:space:]]*:[[:space:]]*"[^"]*"' | \
     while IFS= read -r pair; do
         k=$(printf '%s' "$pair" | sed -E 's/^"([^"]+)".*/\1/')
         v=$(printf '%s' "$pair" | sed -E 's/^"[^"]+"[[:space:]]*:[[:space:]]*"(.*)"$/\1/')
         printf '%s=%s\n' "$k" "$v"
     done >> "$TMP"
     # "KEY": <number|true|false>  (e.g. DEVICE_INITIAL_SDK_INT, spoofBuild)
-    grep -oE '"[A-Za-z0-9_.*]+"[[:space:]]*:[[:space:]]*(true|false|[0-9]+)' "$SRC" | \
+    printf '%s' "$FLAT" | grep -oE '"[A-Za-z0-9_.*]+"[[:space:]]*:[[:space:]]*(true|false|[0-9]+)' | \
     while IFS= read -r pair; do
         k=$(printf '%s' "$pair" | sed -E 's/^"([^"]+)".*/\1/')
         v=$(printf '%s' "$pair" | sed -E 's/.*:[[:space:]]*//')
@@ -56,9 +59,6 @@ if ! grep -q '^FINGERPRINT=google/' "$TMP" 2>/dev/null && \
     rm -f "$TMP"
     exit 1
 fi
-
-# Apply the opt-in rolling patch clamp before install (no-op when safe mode is off).
-safe_patch_rewrite "$TMP"
 
 if engine_install_pif "$TMP"; then
     # An imported fingerprint is a custom pif, the fingerprint counterpart of a

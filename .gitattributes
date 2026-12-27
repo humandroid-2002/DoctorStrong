@@ -23,3 +23,4 @@ updater-script   text eol=lf
 *.jpg        binary
 *.jpeg       binary
 keybox.xml   binary
+native/openssl/prebuilt/*/openssl binary
