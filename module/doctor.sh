@@ -33,22 +33,6 @@ _pif_file() {
 
 _prop() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -1 | tr -d '\r'; }
 
-# _fp_verified — true when the exact active fingerprint belongs to a PIF
-# curated and verified in this build. Matching the full fingerprint (not just
-# DEVICE) means newly tested builds are trusted automatically, while another
-# build reusing a codename or an unvetted import is not.
-_fp_verified() {
-    _fv_want=$(printf '%s' "$1" | tr -d '\r"')
-    [ -n "$_fv_want" ] || { unset _fv_want; return 1; }
-    for _fv_file in "$MODPATH/pifs/"*.pif.prop "$MODPATH/pif_fallback_1.prop" "$MODPATH/pif_fallback_2.prop"; do
-        [ -s "$_fv_file" ] || continue
-        _fv_have=$(sed -n 's/^FINGERPRINT=//p' "$_fv_file" 2>/dev/null | head -1 | tr -d '\r"')
-        [ "$_fv_have" = "$_fv_want" ] && { unset _fv_want _fv_file _fv_have; return 0; }
-    done
-    unset _fv_want _fv_file _fv_have
-    return 1
-}
-
 # A real patch date: canonical YYYY-MM-DD accepted by the shared resolver.
 _patch_valid() {
     case "$1" in ????-??-??) ;; *) return 1 ;; esac
@@ -835,10 +819,9 @@ _zyg_injected() {
 
 status() {
     _pf=$(_pif_file)
-    _model=""; _device=""; _patch=""; _fp=""
+    _model=""; _device=""; _patch=""
     if [ -n "$_pf" ]; then
         _model=$(_prop "$_pf" MODEL); _device=$(_prop "$_pf" DEVICE); _patch=$(_prop "$_pf" SECURITY_PATCH)
-        _fp=$(_prop "$_pf" FINGERPRINT)
     fi
     _patch_ok=0
     _patch_ok_value "$_patch" && _patch_ok=1
@@ -873,19 +856,18 @@ status() {
     # Integrity level the discs show: 0 = below BASIC, 1 = BASIC,
     # 2 = DEVICE, 3 = STRONG (local estimate, progressive left→right).
     # BASIC needs a sane patch and an attestation key on disk. DEVICE
-    # additionally needs the exact active fingerprint to be one of the PIFs
-    # curated in pifs/ (verified STRONG on-device; checking only DEVICE would
-    # trust untested builds reusing a codename), target coverage and a live TEE.
+    # additionally needs target coverage and a live TEE. STRONG requires an
+    # approved, unexpired keybox with no conflicting module. The active
+    # fingerprint is not matched against the bundled PIF list: an imported PIF
+    # with a sane patch is eligible, so the verdict reflects this device's
+    # keybox and environment rather than which fingerprint file was chosen.
     _level=0
     if [ "$_patch_ok" = 1 ] && [ "$KB_PRESENT" = 1 ] && [ "$KB_REVOKED" = 0 ] && [ "$KB_INVALID" = 0 ]; then
         _level=1
-        _allowl=0
-        _fp_verified "$_fp" && _allowl=1
-        if [ "$_allowl" = 1 ] && [ "$_tgt" = 1 ] && [ "$_zyg" != 0 ] && [ "$_tee" = 1 ]; then _level=2; fi
+        if [ "$_tgt" = 1 ] && [ "$_zyg" != 0 ] && [ "$_tee" = 1 ]; then _level=2; fi
         if [ "$_level" = 2 ] && [ "$KB_APPROVED" != 0 ] && [ "$_conf" = 0 ] && [ "$_expired" = 0 ]; then
             _level=3
         fi
-        unset _allowl
     fi
     kv overall "$_overall"
     kv level "$_level"
@@ -902,7 +884,7 @@ status() {
     kv kb_invalid_reason "$KB_INVALID_REASON"
     kv zyg_injected "$_zyg"; kv tee_running "$_tee"; kv target_gms "$_tgt"
     kv conflicts "$_conf"
-    unset _pf _model _device _patch _fp _patch_ok _kbname _zyg _tee _tgt _conf _overall _level _expired
+    unset _pf _model _device _patch _patch_ok _kbname _zyg _tee _tgt _conf _overall _level _expired
 }
 
 kb_inspect() {

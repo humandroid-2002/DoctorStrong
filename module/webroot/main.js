@@ -573,7 +573,7 @@
   function applyPoll(label,tries,fbModel,fbName){
     ksuExec("cat "+shq(APPLY_RES)+" 2>/dev/null").then(function(r){
       var out=(r.stdout||"").trim();
-      if(/(^|\n)OK\b/.test(out)){ toast(tr("t_applied","Applied ✅"),4000); refreshPifRow(fbModel,fbName); }
+      if(/(^|\n)OK\b/.test(out)){ toast(tr("t_applied","Applied ✅"),4000); refreshPifRow(fbModel,fbName); fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); }
       else if(/ERR/.test(out)){ var msg=out.replace(/^[\s\S]*?ERR:?\s*/,"").split("\n")[0].slice(0,80); toast(tr("t_apply_fail","Apply failed")+(msg?": "+msg:""),5000); }
       else if(tries>0){ setTimeout(function(){ applyPoll(label,tries-1,fbModel,fbName); },300); }
       else { toast(tr("t_apply_slow","Still applying…"),3000); refreshPifRow(fbModel,fbName); }
@@ -585,11 +585,11 @@
   }
 
   // ---- Beta Pixel fingerprints (Advanced accordion) ----
-  // The list comes from beta_pif.sh list, which reads the bundled QPR3 Beta 5.1
+  // The list comes from beta_pif.sh list, which reads the bundled Pixel beta
   // props (pifs/) shipped in the module — no network fetch. It falls back to the
   // embedded BETA_MODELS set below (kept in sync with pifs/) when the local list
   // is empty. Picking one imports it as a custom pif.
-  var BETA_MODELS={bluejay:"Pixel 6a",cubs:"Pixel 11",felix:"Pixel Fold",grizzly:"Pixel 11 Pro",kodiak:"Pixel 11 Pro XL",tangorpro:"Pixel Tablet"};
+  var BETA_MODELS={bluejay:"Pixel 6a",cubs:"Pixel 11",felix:"Pixel Fold",grizzly:"Pixel 11 Pro",kodiak:"Pixel 11 Pro XL",tangorpro:"Pixel Tablet",yogi:"Pixel 11 Pro Fold"};
   var betaModels={};
   var betaHead=document.getElementById("betaHead"),betaAcc=document.getElementById("betaAcc");
   var betaBusy=false, betaLoaded=false;

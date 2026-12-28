@@ -484,8 +484,8 @@ fi
         # FIXABLE reason (broken patch, keybox missing/invalid/expired/revoked on
         # auto-fetch), run doctor fix once per tick. A custom keybox is
         # never auto-replaced: its failure is surfaced in the UI instead.
-        # A merely allowlist-capped level (e.g. a BASIC-only fingerprint)
-        # is not fixable locally, so it does not trigger a repair loop.
+        # A valid imported fingerprint is not breakage: the verdict follows
+        # the keybox/patch checks below, so it never triggers a repair loop.
         _cmode=$(as_get check_mode 2>/dev/null); case "$_cmode" in interval|both) ;; *) _cmode="" ;; esac
         if [ -n "$_cmode" ] && [ -x "$MODDIR/doctor.sh" ]; then
             _dst=$(sh "$MODDIR/doctor.sh" status 2>/dev/null)

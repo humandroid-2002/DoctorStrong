@@ -1,10 +1,10 @@
 #!/system/bin/sh
 # DoctorStrong — install a bundled tested Pixel fingerprint.
 #
-# The module ships locally tested Pixel c2612 props under pifs/ (kodiak, cubs,
-# grizzly, bluejay, felix, tangorpro) and installs one without any network crawl:
-# the files are updated with releases, so there is no runtime fetch to fail or go
-# stale between builds.
+# The module ships locally tested Pixel props under pifs/ (kodiak, cubs,
+# grizzly, bluejay, felix, tangorpro, yogi) and installs one without any network
+# crawl: the files are updated with releases, so there is no runtime fetch to fail
+# or go stale between builds.
 #
 # Default: pifs/kodiak.pif.prop (Pixel 11 Pro XL). AS_PIF overrides the
 # codename for experiments.
