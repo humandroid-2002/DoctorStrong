@@ -788,8 +788,9 @@
     ksuExec(cmd).then(function(r){
       var name="",rows=[];
       (r.stdout||"").split("\n").forEach(function(l){ l=l.trim(); if(!l) return; if(l.indexOf("@name=")===0){ name=l.slice(6); return; } var p=l.split("|"); if(p.length>=3) rows.push(p); });
-      var html=kbpRow("__repo",tr("kb_repo_t","Keybox Repo"),tr("kb_repo_s","Browse community keyboxes"));
-      html+=kbpRow("__auto",tr("kb_lib_auto","Automatic"),tr("kb_lib_auto_s","Fetch from mirror hourly"));
+      var html=kbpRow("__auto",tr("kb_lib_auto","Automatic"),tr("kb_lib_auto_s","Fetch from mirror hourly"));
+      html+=kbpRow("__repo",tr("kb_repo_t","Keybox Repo"),tr("kb_repo_s","Browse community keyboxes"));
+      html+=kbpRow("__kbhub",tr("kbhub_t","Keybox Hub"),tr("kbhub_s","Strong keyboxes from keybox.hzzmonet.io.vn"));
       rows.forEach(function(p){ var fn=p[0],sub=[kbSize(p[1]),kbDate(p[2])].filter(Boolean).join(" · ");
         if(fn==="keybox.xml") html+=kbLibRow(fn,(name||fn).replace(/\.xml$/i,""),(tr("kb_lib_active","Active")+(sub?(" · "+sub):"")),true,null);
         else if(fn==="keybox.xml.bak") html+=kbLibRow(fn,tr("kb_lib_backup","Backup"),sub,false,null);
@@ -810,6 +811,7 @@
       toast(tr("t_kb_deleted","Keybox deleted"),2500); setTimeout(openKblib,600); return; }
     var it=e.target&&e.target.closest?e.target.closest(".appitem"):null; if(!it) return; var v=it.getAttribute("data-v");
     if(v==="__repo"){ closeM(kblibModal); openKbRepo(); return; }
+    if(v==="__kbhub"){ closeM(kblibModal); kbHubOpen(); return; }
     if(v==="__auto"){ deferBg('sh '+shq(STORE)+' set custom_keybox 0; sh '+shq(STORE)+' state-del keybox_name; rm -f '+shq(KEYBOX)+'; sh "'+MOD+'/keybox_fetch.sh" >/dev/null 2>&1; . "'+MOD+'/attest.sh" 2>/dev/null; command -v teesim_gen_config >/dev/null 2>&1 && teesim_gen_config');
       var sw=document.getElementById("ckSw"); if(sw)sw.checked=false; var cp=document.getElementById("ckPick"); if(cp)cp.classList.remove("reveal"); setAutoKbDisabled(false); if(ckDel)ckDel.hidden=true; if(__lastS){ __lastS.custom_keybox="0"; __lastS.kb="0|"; __lastS.keybox_name=""; paintKbMini(__lastS); } closeM(kblibModal); ckRefresh(); setTimeout(function(){ fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); },8000); toast(tr("t_back_kb","Back to automatic keybox"),3000); return; }
     if(v==="keybox.xml") return;
@@ -837,29 +839,47 @@
   function closeKbRepo(){ var ov=document.getElementById("kbRepoOverlay"); if(!ov) return; ov.style.display="none"; if(kbRepoTimer){ clearInterval(kbRepoTimer); kbRepoTimer=null; } }
   var kbRepoCloseBtn=document.getElementById("kbRepoClose"); if(kbRepoCloseBtn) kbRepoCloseBtn.addEventListener("click",function(){ closeKbRepo(); });
   var KB_ENT_KEY="as_kb_entries";
+  var KB_OBF_SRC="1dgWnocayqxU3r6vA5lCIPYfHmkV08b4tz+KMsp2NQ9LRXihODwSj7BEFJ/ZuGTe",KB_OBF_DST="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   var KB_ENT_DEF=[{name:"Addon (.extra)",url:"https://raw.githubusercontent.com/KOWX712/Tricky-Addon-Update-Target-List/keybox/.extra",fmt:"xxd"}];
   function kbEntries(){ try{ var e=JSON.parse(localStorage.getItem(KB_ENT_KEY)||"null"); if(!Array.isArray(e)) throw 0; return e; }catch(x){ try{localStorage.setItem(KB_ENT_KEY,JSON.stringify(KB_ENT_DEF));}catch(y){} return KB_ENT_DEF.slice(); } }
   function kbEntriesSave(a){ try{localStorage.setItem(KB_ENT_KEY,JSON.stringify(a));}catch(x){} }
   function renderKbEntries(){ var host=document.getElementById("kbEntries"); if(!host) return;
-    var html=""; kbEntries().forEach(function(en,i){ html+='<div class="appitem" data-ei="'+i+'"><span class="appav">'+KB_ICON+'</span><span class="an"><span class="n">'+esc(en.name)+'</span><span class="p">'+esc(en.url)+'</span></span><button class="rowdel" data-edel="'+i+'">'+KB_TRASH+'</button></div>'; });
-    host.innerHTML=html?('<div class="card">'+html+'</div>'):'<div class="beta-loading">'+esc(tr("kb_ent_empty","No custom sources"))+'</div>'; }
-  function kbEntryApply(en){
+    var list=kbEntries(), html=""; list.forEach(function(en,i){ html+='<div class="appitem" data-ei="'+i+'"><span class="appav">'+KB_ICON+'</span><span class="an"><span class="n">'+esc(en.name)+'</span><span class="p">'+esc(en.url)+'</span></span><button class="rowdel" data-edel="'+i+'">'+KB_TRASH+'</button></div>'; });
+    host.innerHTML=html?('<div class="card">'+html+'</div>'):'<div class="beta-loading">'+esc(tr("kb_ent_empty","No custom sources"))+'</div>';
+    var srcBtn=document.getElementById("kbEntSrc"); if(srcBtn) srcBtn.style.display=list.length?"":"none"; }
+  function kbEntryFilename(en){
+    var fn=String((en&&en.name)||"source").replace(/[^A-Za-z0-9._-]/g,"_");
+    if(!fn) fn="source";
+    if(!/\.xml$/i.test(fn)) fn+=".xml";
+    if(fn.toLowerCase()==="keybox.xml") fn="imported_"+fn;
+    return fn;
+  }
+  function kbFetchRawCmd(url,raw){
+    return 'A=$(ls "'+MOD+'/bin/"*/asfetch 2>/dev/null | head -1); B=""; for b in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox; do [ -x "$b" ] && { B="$b"; break; }; done; '
+      +'rm -f "'+raw+'"; '
+      +'if [ -n "$A" ]; then "$A" -T 25 -o "'+raw+'" '+shq(url)+' 2>/dev/null; fi; '
+      +'if [ ! -s "'+raw+'" ] && [ -n "$B" ]; then "$B" wget -q -T 25 -O "'+raw+'" '+shq(url)+' 2>/dev/null; fi; '
+      +'if [ ! -s "'+raw+'" ]; then curl -fsSL --max-time 30 -o "'+raw+'" '+shq(url)+' 2>/dev/null; fi; ';
+  }
+  function kbEntryDecodeCmd(en, raw, out){
+    var dl=kbFetchRawCmd(en.url,raw);
+    var dec=': > "'+out+'"; if grep -qi "<AndroidAttestation" "'+raw+'" 2>/dev/null; then cp -f "'+raw+'" "'+out+'"; fi; ';
+    if(en.fmt==="xxd") dec+='if [ ! -s "'+out+'" ]; then X=$(command -v xxd 2>/dev/null); [ -z "$X" ] && X="$B xxd"; $X -r -p "'+raw+'" 2>/dev/null | base64 -d > "'+out+'" 2>/dev/null; if ! grep -qi "<AndroidAttestation" "'+out+'" 2>/dev/null; then : > "'+out+'"; fi; fi; ';
+    dec+='if [ ! -s "'+out+'" ]; then base64 -d "'+raw+'" > "'+out+'" 2>/dev/null; fi; ';
+    dec+='if ! grep -qi "<AndroidAttestation" "'+out+'" 2>/dev/null; then tr -d \'[:space:]\' < "'+raw+'" 2>/dev/null | tr \''+KB_OBF_SRC+'\' \''+KB_OBF_DST+'\' | base64 -d > "'+out+'" 2>/dev/null; if ! grep -qi "<AndroidAttestation" "'+out+'" 2>/dev/null; then : > "'+out+'"; fi; fi; ';
+    return dl+dec+'if ! grep -qi "<AndroidAttestation" "'+out+'"; then echo DL_BAD; exit 1; fi; ';
+  }
+  function kbEntryApply(en,dispName){
     if(!en||!/^https:\/\//.test(String(en.url||""))){ toast(tr("kb_ent_bad","Name and https URL required"),3500); return; }
-    var fn=en.name.replace(/[^A-Za-z0-9._-]/g,"_"); if(!/\.xml$/i.test(fn)) fn+=".xml"; if(fn.toLowerCase()==="keybox.xml") fn="imported_"+fn;
+    var fn=kbEntryFilename(en);
     var raw="/data/local/tmp/as_kb_raw", out="/data/local/tmp/as_kb_out";
-    var dl='A=$(ls "'+MOD+'/bin/"*/asfetch 2>/dev/null | head -1); B=""; for b in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox; do [ -x "$b" ] && { B="$b"; break; }; done; '
-      +'rm -f "'+raw+'" "'+out+'"; '
-      +'if [ -n "$A" ]; then "$A" -T 25 -o "'+raw+'" '+shq(en.url)+' 2>/dev/null; fi; '
-      +'if [ ! -s "'+raw+'" ] && [ -n "$B" ]; then "$B" wget -q -T 25 -O "'+raw+'" '+shq(en.url)+' 2>/dev/null; fi; '
-      +'if [ ! -s "'+raw+'" ]; then curl -fsSL --max-time 30 -o "'+raw+'" '+shq(en.url)+' 2>/dev/null; fi; '
-      +'if [ ! -s "'+raw+'" ]; then echo DL_FAIL; exit 1; fi; ';
-    var dec = en.fmt==="xxd" ? ('X=$(command -v xxd 2>/dev/null); [ -z "$X" ] && X="$B xxd"; $X -r -p "'+raw+'" 2>/dev/null | base64 -d > "'+out+'" 2>/dev/null; ') : ('cp -f "'+raw+'" "'+out+'"; ');
-    var cmd=dl+dec+'if [ ! -s "'+out+'" ]; then echo DL_FAIL; exit 1; fi; if ! grep -qi -e Keybox -e AndroidAttestation "'+out+'"; then echo DL_BAD; exit 1; fi; cp -f "'+out+'" '+shq(CFG+"/"+fn)+' && chmod 600 '+shq(CFG+"/"+fn)+' && ( grep -qxF '+shq(fn)+' '+shq(AS+"/imported")+' 2>/dev/null || printf \'%s\\n\' '+shq(fn)+' >> '+shq(AS+"/imported")+' ) && echo DL_OK';
-    toast(tr("t_applying","Applying")+" "+en.name+"…",4000);
-    ksuExec(cmd).then(function(r){ if((r.stdout||"").indexOf("DL_OK")>=0){ kbLibActivate(CFG+"/"+fn,fn); } else toast(tr("kb_ent_fail","Download/apply failed"),3500); });
+    var cmd=kbEntryDecodeCmd(en,raw,out)+'cp -f '+shq(out)+' '+shq(CFG+"/"+fn)+' && chmod 600 '+shq(CFG+"/"+fn)+' && ( grep -qxF '+shq(fn)+' '+shq(AS+"/imported")+' 2>/dev/null || printf \'%s\\n\' '+shq(fn)+' >> '+shq(AS+"/imported")+' ) && echo DL_OK';
+    toast(tr("t_applying","Applying")+" "+(dispName||en.name)+"…",4000);
+    ksuExec(cmd).then(function(r){ if((r.stdout||"").indexOf("DL_OK")>=0){ kbLibActivate(CFG+"/"+fn,dispName||fn); } else toast(tr("kb_ent_fail","Download/apply failed"),3500); });
   }
   function kbEntToggleForm(show){ var f=document.getElementById("kbEntForm"); if(f) f.style.display=show?"":"none"; }
   var kbEntAddBtn=document.getElementById("kbEntAdd"); if(kbEntAddBtn) kbEntAddBtn.addEventListener("click",function(){ kbEntToggleForm(true); var n=document.getElementById("kbEntName"); if(n) n.focus(); });
+  var kbEntSrcBtn=document.getElementById("kbEntSrc"); if(kbEntSrcBtn) kbEntSrcBtn.addEventListener("click",function(){ closeM(kblibModal); kbSrcOpen(); });
   var kbEntCancelBtn=document.getElementById("kbEntCancel"); if(kbEntCancelBtn) kbEntCancelBtn.addEventListener("click",function(){ kbEntToggleForm(false); });
   var kbEntSaveBtn=document.getElementById("kbEntSave"); if(kbEntSaveBtn) kbEntSaveBtn.addEventListener("click",function(){
     var nm=(document.getElementById("kbEntName").value||"").trim(), url=(document.getElementById("kbEntUrl").value||"").trim(), fmt=document.getElementById("kbEntFmt").value;
@@ -879,7 +899,511 @@
   if(kbEntriesHost) kbEntriesHost.addEventListener("click",function(e){
     var del=e.target&&e.target.closest?e.target.closest("[data-edel]"):null;
     if(del){ var a=kbEntries(); a.splice(parseInt(del.getAttribute("data-edel"),10),1); kbEntriesSave(a); renderKbEntries(); toast(tr("t_kb_deleted","Keybox deleted"),2500); return; }
-    var it=e.target&&e.target.closest?e.target.closest(".appitem"):null; if(it) kbEntryApply(kbEntries()[parseInt(it.getAttribute("data-ei"),10)]);
+    var it=e.target&&e.target.closest?e.target.closest(".appitem"):null; if(it){ var idx=parseInt(it.getAttribute("data-ei"),10); closeM(kblibModal); kbSrcOpen(idx); }
+  });
+
+  var kbSrcOverlay=document.getElementById("kbSrcOverlay"),kbSrcBody=document.getElementById("kbSrcBody"),kbSrcSub=document.getElementById("kbSrcSub");
+  var kbSrcItems=[],kbSrcToken=0,kbSrcSeq=0,kbSrcScope=null;
+  function kbSrcVerdict(m){
+    m=m||{};
+    if(m.kb_invalid==="1"||m.kb_valid==="0") return {cls:"bad",label:tr("kbsrc_invalid","Invalid"),note:m.kb_invalid_reason||""};
+    if(m.kb_revoked==="1") return {cls:"bad",label:tr("kbsrc_revoked","Revoked"),note:tr("kbsrc_revoked_n","Reported as revoked")};
+    if(m.kb_expired==="1") return {cls:"bad",label:tr("kbsrc_expired","Expired"),note:tr("kbsrc_expired_n","Certificate expired")};
+    if(m.kb_approved==="0") return {cls:"bad",label:tr("kbsrc_unapproved","Not approved"),note:""};
+    if(m.kb_valid!=="1") return {cls:"warn",label:tr("kbsrc_unchecked","Unverified"),note:""};
+    if(m.kb_approved==="unknown") return {cls:"warn",label:tr("kbsrc_valid","Valid"),note:tr("kbsrc_unknown_n","Approval status unknown")};
+    return {cls:"ok",label:tr("kbsrc_valid","Valid"),note:""};
+  }
+  function kbSrcRow(k,v){ return '<div class="kbSrcRow"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>'; }
+  function kbSrcCard(it,i){
+    var en=it.entry||{},h='<div class="kbSrcCard" data-kbs="'+i+'">';
+    h+='<div class="kbSrcTop"><div class="kbSrcName">'+esc(en.name||"")+'</div>';
+    if(it.state==="loading") h+='<span class="badge warn">'+esc(tr("kbsrc_checking","Checking…"))+'</span>';
+    else if(it.state==="error") h+='<span class="badge bad">'+esc(tr("kbsrc_error","Error"))+'</span>';
+    else { var v=kbSrcVerdict(it.m); h+='<span class="badge'+(v.cls==="ok"?"":" "+v.cls)+'">'+esc(v.label)+'</span>'; }
+    h+='</div><div class="kbSrcUrl">'+esc(en.url||"")+'</div>';
+    var foot="";
+    if(it.state==="loading") h+='<div class="beta-loading"><span class="spin"></span><span>'+esc(tr("kbsrc_fetching","Fetching keybox…"))+'</span></div>';
+    else if(it.state==="error"){
+      h+='<div class="kbSrcRows">'+kbSrcRow(tr("kbsrc_status","Status"),it.err||tr("kb_ent_fail","Download failed"))+'</div>';
+      foot='<button class="pill" data-kbs-retry="'+i+'">'+esc(tr("kbsrc_retry","Retry"))+'</button>';
+    } else {
+      var m=it.m||{},v2=kbSrcVerdict(m);
+      var exp=/^\d{4}-\d{2}-\d{2}/.test(m.kb_expires_at||"")?m.kb_expires_at:(/^\d{4}-\d{2}-\d{2}$/.test(m.kb_expires||"")?m.kb_expires:"—");
+      h+='<div class="kbSrcRows">'+kbSrcRow(tr("kbsrc_devid","Device ID"),m.kb_device_id||"—")+kbSrcRow(tr("kbsrc_expires","Expires"),exp)+kbSrcRow(tr("kbsrc_algo","Algorithm"),m.kb_algo||"—")+(v2.note?kbSrcRow(tr("kbsrc_details","Details"),v2.note):"")+'</div>';
+      if(m.kb_valid!=="0"&&m.kb_invalid!=="1") foot='<button class="pill solid" data-kbs-apply="'+i+'">'+esc(tr("pak_apply","Apply"))+'</button>';
+    }
+    if(foot) h+='<div class="kbSrcFoot">'+foot+'</div>';
+    return h+'</div>';
+  }
+  function renderKbSrc(){
+    if(!kbSrcBody) return;
+    var sc=kbSrcBody.scrollTop;
+    if(!kbSrcItems.length){
+      kbSrcBody.innerHTML='<div class="card kbSrcEmpty"><div class="beta-loading">'+esc(tr("kb_ent_empty","No custom sources"))+'</div><p class="sd" style="text-align:center;margin:0 14px 14px">'+esc(tr("kbsrc_empty_hint","Add a custom source in Keybox library first."))+'</p></div>';
+    } else {
+      var h="";
+      kbSrcItems.forEach(function(it,i){ h+=kbSrcCard(it,i); });
+      kbSrcBody.innerHTML='<div class="kbSrcGrid">'+h+'</div>';
+    }
+    kbSrcBody.scrollTop=sc;
+  }
+  function kbSrcSummary(){
+    if(!kbSrcSub) return;
+    var ok=0;
+    kbSrcItems.forEach(function(it){ if(it.state==="done"&&it.m&&it.m.kb_valid!=="0"&&it.m.kb_invalid!=="1") ok++; });
+    kbSrcSub.textContent=ok+"/"+kbSrcItems.length+" "+tr("kbsrc_valid_n","valid");
+  }
+  function kbSrcInspectAt(i){
+    var it=kbSrcItems[i];
+    if(!it) return Promise.resolve();
+    it.state="loading"; it.err=""; it.m={}; renderKbSrc();
+    var sid=++kbSrcSeq,base="/data/local/tmp/as_kbsrc",raw=base+"/raw_"+sid,out=base+"/src_"+sid+".xml";
+    var cmd='mkdir -p '+shq(base)+' 2>/dev/null; '+kbEntryDecodeCmd(it.entry,raw,out)+'echo DL_OK';
+    return ksuExec(cmd).then(function(r){
+      var so=r.stdout||"";
+      if(so.indexOf("DL_OK")<0){
+        it.state="error";
+        it.err=(so.indexOf("DL_BAD")>=0)?tr("kbsrc_bad","Not a valid keybox"):tr("kbsrc_dl_fail","Download failed");
+        renderKbSrc(); return;
+      }
+      return ksuExec('sh '+shq(MOD+"/doctor.sh")+' inspect '+shq(out)+' 2>/dev/null; rm -f '+shq(raw)+' '+shq(out)).then(function(r2){
+        var m={};
+        (r2.stdout||"").split("\n").forEach(function(l){ var p=l.indexOf("="); if(p>0) m[l.slice(0,p).trim()]=l.slice(p+1).trim(); });
+        if(!m.kb_valid){ it.state="error"; it.err=tr("kbsrc_inspect_fail","Inspection failed"); it.m={}; }
+        else { it.state="done"; it.m=m; }
+        renderKbSrc();
+      });
+    }).catch(function(){ it.state="error"; it.err=tr("kbsrc_inspect_fail","Inspection failed"); it.m={}; renderKbSrc(); });
+  }
+  function kbSrcRunAll(entries){
+    var token=++kbSrcToken;
+    kbSrcItems=(entries||[]).map(function(en){ return {entry:en,state:"loading",m:{},err:""}; });
+    renderKbSrc();
+    if(!kbSrcItems.length){ if(kbSrcSub) kbSrcSub.textContent=tr("kb_ent_empty","No custom sources"); return; }
+    var done=0,total=kbSrcItems.length;
+    function progress(){ if(token===kbSrcToken&&kbSrcSub) kbSrcSub.textContent=tr("kbsrc_inspecting","Inspecting")+" "+done+"/"+total+"…"; }
+    progress();
+    var chain=Promise.resolve();
+    kbSrcItems.forEach(function(en,i){
+      chain=chain.then(function(){
+        if(token!==kbSrcToken) return;
+        return kbSrcInspectAt(i).then(function(){ if(token!==kbSrcToken) return; done++; progress(); });
+      });
+    });
+    chain.then(function(){ if(token!==kbSrcToken) return; kbSrcSummary(); });
+  }
+  function kbSrcOpen(onlyIdx){
+    if(!kbSrcOverlay) return;
+    var all=kbEntries(), entries=all;
+    if(typeof onlyIdx==="number"&&all[onlyIdx]) entries=[all[onlyIdx]];
+    kbSrcScope=entries.slice();
+    kbSrcOverlay.style.display="flex";
+    if(kbSrcSub) kbSrcSub.textContent=tr("kbsrc_s","Keyboxes from custom sources");
+    kbSrcRunAll(entries);
+  }
+  function kbSrcClose(){ kbSrcToken++; if(kbSrcOverlay) kbSrcOverlay.style.display="none"; }
+  function kbSrcRetry(i){
+    if(!kbSrcItems[i]) return;
+    if(kbSrcSub) kbSrcSub.textContent=tr("kbsrc_inspecting","Inspecting")+" 1/1…";
+    kbSrcInspectAt(i).then(kbSrcSummary);
+  }
+  var kbSrcBackBtn=document.getElementById("kbSrcBack"); if(kbSrcBackBtn) kbSrcBackBtn.addEventListener("click",kbSrcClose);
+  var kbSrcRefreshBtn=document.getElementById("kbSrcRefresh"); if(kbSrcRefreshBtn) kbSrcRefreshBtn.addEventListener("click",function(){ kbSrcRunAll(kbSrcScope&&kbSrcScope.length?kbSrcScope:kbEntries()); });
+  if(kbSrcBody) kbSrcBody.addEventListener("click",function(e){
+    var ap=e.target&&e.target.closest?e.target.closest("[data-kbs-apply]"):null;
+    if(ap){ var i=parseInt(ap.getAttribute("data-kbs-apply"),10),it=kbSrcItems[i]; if(it&&it.entry){ kbSrcClose(); kbEntryApply(it.entry); } return; }
+    var rt=e.target&&e.target.closest?e.target.closest("[data-kbs-retry]"):null;
+    if(rt) kbSrcRetry(parseInt(rt.getAttribute("data-kbs-retry"),10));
+  });
+
+  // ---- Keybox Hub (keybox.hzzmonet.io.vn) ----
+  var KB_HUB_BASE="https://keybox.hzzmonet.io.vn",KB_HUB_API=KB_HUB_BASE+"/api/status",KB_HUB_KEYS=KB_HUB_BASE+"/api/keys";
+  var kbHubOverlay=document.getElementById("kbHubOverlay"),kbHubBody=document.getElementById("kbHubBody"),kbHubSub=document.getElementById("kbHubSub");
+  var kbHubData=null,kbHubItems=[],kbHubToken=0,kbHubFilter="all",kbHubQuery="";
+  function kbHubDate(s){ if(!s) return "—"; try{ var d=new Date(s); return isNaN(d.getTime())?"—":d.toLocaleDateString(); }catch(e){ return "—"; } }
+  function kbHubDateTime(s){ if(!s) return "—"; try{ var d=new Date(s); return isNaN(d.getTime())?"—":d.toLocaleString(); }catch(e){ return "—"; } }
+  function kbHubStatus(k){
+    if(k&&k.is_softbanned) return {ok:false,cls:"warn",label:tr("kbhub_softban","Softban")};
+    var st=String(k&&k.status||"").toLowerCase();
+    if(st==="strong") return {ok:true,cls:"",label:tr("kbhub_strong","Strong")};
+    if(st==="device") return {ok:true,cls:"warn",label:tr("kbhub_device","Device")};
+    if(!st) return {ok:false,cls:"warn",label:tr("kbhub_unknown","Unknown")};
+    return {ok:false,cls:"bad",label:st.charAt(0).toUpperCase()+st.slice(1)};
+  }
+  function kbHubAlgo(k){ var a=k&&(k.algorithms||k.algorithm); if(Array.isArray(a)) return a.filter(Boolean).join(", ")||"—"; return (typeof a==="string"&&a)||"—"; }
+  function kbHubMerge(k,s){
+    var m={},a; if(k) for(a in k) if(Object.prototype.hasOwnProperty.call(k,a)) m[a]=k[a];
+    if(s) for(a in s) if(Object.prototype.hasOwnProperty.call(s,a)) m[a]=s[a];
+    return m;
+  }
+  function kbHubItemsFrom(d,kd){
+    var map={},out=[];
+    if(kd&&Array.isArray(kd.keys)) kd.keys.forEach(function(x){ if(x&&x.id!=null) map[String(x.id)]=x; });
+    var src=d&&Array.isArray(d.keyboxes)?d.keyboxes:[];
+    src.forEach(function(x){ if(!x||typeof x!=="object") return; out.push(kbHubMerge(map[String(x.id)],x)); });
+    if(!out.length&&kd&&Array.isArray(kd.keys)) kd.keys.forEach(function(x){ if(x&&typeof x==="object"&&String(x.status||"").toLowerCase()!=="banned") out.push(x); });
+    return out;
+  }
+  function kbHubCard(k,i){
+    var st=kbHubStatus(k),dev=String(k.device_id||"").trim(),nm=String(k.name||"").trim();
+    var title=(nm&&nm!=="Unknown"&&nm!==dev)?nm:("Keybox #"+k.id);
+    var meta=["#"+k.id]; if(k.manufacturer) meta.push(k.manufacturer); if(k.is_rkp||k.profile==="rkp") meta.push("RKP");
+    var url=String(k.download_url||"");
+    var h='<div class="kbSrcCard" data-kbhub="'+i+'">';
+    h+='<div class="kbSrcTop"><div class="kbSrcName">'+esc(title)+'</div><span class="badge'+(st.cls?" "+st.cls:"")+'">'+esc(st.label)+'</span></div>';
+    h+='<div class="kbSrcUrl">'+esc(meta.join(" · "))+'</div>';
+    var rows=kbSrcRow(tr("kbsrc_devid","Device ID"),dev||"—");
+    var serial=String(k.primary_serial||"").trim();
+    if(!serial&&Array.isArray(k.serials)&&k.serials.length) serial=String(k.serials[0]||"").trim();
+    if(serial) rows+=kbSrcRow(tr("kbhub_serial","Serial"),serial);
+    if(k.source) rows+=kbSrcRow(tr("kbhub_source","Source"),k.source);
+    rows+=kbSrcRow(tr("kbhub_uploaded","Uploaded"),kbHubDate(k.uploaded_at));
+    rows+=kbSrcRow(tr("kbsrc_algo","Algorithm"),kbHubAlgo(k));
+    if(typeof k.report_count==="number"&&k.report_count>0) rows+=kbSrcRow(tr("kbhub_reports","Reports"),String(k.report_count));
+    h+='<div class="kbSrcRows">'+rows+'</div>';
+    if(st.ok&&/^https:\/\//.test(url)) h+='<div class="kbSrcFoot"><button class="pill solid" data-kbhub-apply="'+i+'">'+esc(tr("pak_apply","Apply"))+'</button></div>';
+    return h+'</div>';
+  }
+  function kbHubDlTile(kind,label,sub,url,on){
+    return '<div class="kbHubDlTile"><div class="h">'+esc(label)+'</div><div class="s">'+esc(sub)+'</div><button class="pill'+(on?' solid':'')+'"'+(on?' data-kbhub-dl="'+kind+'" data-kbhub-url="'+esc(url)+'"':' disabled')+'>'+esc(on?tr("pak_apply","Apply"):tr("kbhub_na","N/A"))+'</button></div>';
+  }
+  function kbHubOverview(d){
+    var st=String(d&&d.status||"").toLowerCase();
+    var strong=d&&typeof d.strong_count==="number"?d.strong_count:kbHubItems.filter(function(k){ return String(k.status||"").toLowerCase()==="strong"; }).length;
+    var dev=d&&typeof d.device_count==="number"?d.device_count:kbHubItems.filter(function(k){ return String(k.status||"").toLowerCase()==="device"; }).length;
+    var total=d&&typeof d.total_keys==="number"?d.total_keys:kbHubItems.length;
+    var rkp=d&&typeof d.total_rkp_valid==="number"?d.total_rkp_valid:kbHubItems.filter(function(k){ return k.is_rkp||k.profile==="rkp"; }).length;
+    var hw=d&&typeof d.total_hw_valid==="number"?d.total_hw_valid:kbHubItems.filter(function(k){ return k.profile==="hw"||k.type==="hw"; }).length;
+    var cdn=(d&&d.cdn_downloads)||{};
+    var uBest=String(cdn.default||KB_HUB_BASE+"/api/download"),uRkp=String(cdn.rkp||KB_HUB_BASE+"/api/download?profile=rkp"),uHw=String(cdn.hw||KB_HUB_BASE+"/api/download?profile=hw");
+    var statusTxt=st==="strong"?tr("kbhub_ov_strong","Strong integrity ready"):st==="device"?tr("kbhub_ov_device","Device integrity fallback available"):tr("kbhub_ov_none","No valid keyboxes available");
+    var bcls=st==="strong"?"":(st==="device"?" warn":" bad");
+    var blabel=st==="strong"?tr("kbhub_strong","Strong"):st==="device"?tr("kbhub_device","Device"):tr("kbhub_unknown","Unknown");
+    var up=d&&d.last_updated?kbHubDateTime(d.last_updated):"—",sc=d&&d.last_looted_at?kbHubDateTime(d.last_looted_at):"—";
+    var bestSub=strong>0?strong+" "+tr("kbhub_strong","Strong"):(dev>0?dev+" "+tr("kbhub_device","Device"):tr("kbhub_none","None"));
+    var rkpSub=rkp>0?rkp+" "+tr("kbhub_valid","valid"):tr("kbhub_none","None");
+    var hwSub=hw>0?hw+" "+tr("kbhub_valid","valid"):tr("kbhub_none","None");
+    var h='<div class="card kbHubOverview">';
+    h+='<div class="kbHubHead"><div class="kbHubHeadTxt"><div class="kbHubKicker">'+esc(tr("kbhub_overview","Overview"))+'</div><div class="kbHubStatus">'+esc(statusTxt)+'</div></div><span class="badge'+(bcls?" "+bcls:"")+'">'+esc(blabel)+'</span></div>';
+    h+='<div class="kbHubMetrics">';
+    h+='<div class="kbHubMetric"><b>'+strong+'</b><span>'+esc(tr("kbhub_strong","Strong"))+'</span></div>';
+    h+='<div class="kbHubMetric"><b>'+dev+'</b><span>'+esc(tr("kbhub_device","Device"))+'</span></div>';
+    h+='<div class="kbHubMetric"><b>'+total+'</b><span>'+esc(tr("kbhub_total","Total"))+'</span></div>';
+    h+='</div>';
+    h+='<div class="kbHubMeta">'+esc(tr("kbhub_updated","Updated")+": "+up+" · "+tr("kbhub_scanned","Last scan")+": "+sc)+'</div>';
+    h+='<div class="kbHubToolsRow"><div class="kbHubKicker">'+esc(tr("kbhub_dl","Download keybox"))+'</div><button class="pill" data-kbhub-site="1">'+esc(tr("kbhub_site","Open website"))+'</button></div>';
+    h+='<div class="kbHubDlGrid">';
+    h+=kbHubDlTile("best",tr("kbhub_best","Best"),bestSub,uBest,(strong+dev)>0&&/^https:\/\//.test(uBest));
+    h+=kbHubDlTile("rkp","RKP",rkpSub,uRkp,rkp>0&&/^https:\/\//.test(uRkp));
+    h+=kbHubDlTile("hw","HW",hwSub,uHw,hw>0&&/^https:\/\//.test(uHw));
+    h+='</div>';
+    h+='<button class="kbHubCommBtn" data-kbhub-comm="1"><span class="txt"><b>'+esc(tr("kbhub_comm","Community sources"))+'</b><small>'+esc(tr("kbhub_comm_s","URLs, results and quick add as source"))+'</small></span><span class="arr">›</span></button>';
+    h+='</div>';
+    return h;
+  }
+  function kbHubSummary(d){
+    if(!kbHubSub) return;
+    var n=kbHubItems.length,strong=0,dev=0;
+    kbHubItems.forEach(function(k){ var s=String(k.status||"").toLowerCase(); if(s==="strong") strong++; else if(s==="device") dev++; });
+    if(d&&typeof d.strong_count==="number") strong=d.strong_count;
+    if(d&&typeof d.device_count==="number") dev=d.device_count;
+    var parts=[n+" "+(n===1?tr("kbhub_key","keybox"):tr("kbhub_keys","keyboxes"))];
+    if(strong) parts.push(strong+" "+tr("kbhub_strong","Strong"));
+    if(dev) parts.push(dev+" "+tr("kbhub_device","Device"));
+    kbHubSub.textContent=parts.join(" · ");
+  }
+  function kbHubFiltered(){
+    var q=kbHubQuery.toLowerCase(),out=[];
+    kbHubItems.forEach(function(k,idx){
+      var s=String(k.status||"").toLowerCase(),rkp=!!(k.is_rkp||k.profile==="rkp");
+      if(kbHubFilter==="strong"&&s!=="strong") return;
+      if(kbHubFilter==="device"&&s!=="device") return;
+      if(kbHubFilter==="rkp"&&!rkp) return;
+      if(q){
+        var hay=[k.id,k.device_id,k.name,k.source,k.manufacturer,k.algorithm,k.algorithms,k.primary_serial,k.serials].map(function(v){ return Array.isArray(v)?v.join(" "):String(v==null?"":v); }).join(" ").toLowerCase();
+        if(hay.indexOf(q)<0) return;
+      }
+      out.push({k:k,idx:idx});
+    });
+    return out;
+  }
+  function kbHubRenderList(){
+    var host=document.getElementById("kbHubList"); if(!host) return;
+    var list=kbHubFiltered(),meta=document.getElementById("kbHubListMeta");
+    if(meta) meta.textContent=list.length+" / "+kbHubItems.length+" "+tr("kbhub_keys","keyboxes");
+    if(!list.length){
+      host.innerHTML='<div class="card kbSrcEmpty kbHubEmpty"><div class="beta-loading" style="justify-content:center">'+esc(tr("kbhub_nomatch","No keyboxes match your filters"))+'</div><div class="kbSrcFoot"><button class="pill" data-kbhub-clear="1">'+esc(tr("kbhub_clear","Clear filters"))+'</button></div></div>';
+      return;
+    }
+    var h=""; list.forEach(function(x){ h+=kbHubCard(x.k,x.idx); });
+    host.innerHTML='<div class="kbSrcGrid">'+h+'</div>';
+  }
+  function kbHubSetFilter(f){
+    kbHubFilter=f;
+    if(kbHubBody) qa("[data-kbhub-filter]",kbHubBody).forEach(function(b){ b.classList.toggle("solid",b.getAttribute("data-kbhub-filter")===f); });
+    kbHubRenderList();
+  }
+  function kbHubClearFilters(){
+    kbHubQuery="";kbHubFilter="all";
+    var inp=document.getElementById("kbHubSearch"); if(inp) inp.value="";
+    if(kbHubBody) qa("[data-kbhub-filter]",kbHubBody).forEach(function(b){ b.classList.toggle("solid",b.getAttribute("data-kbhub-filter")==="all"); });
+    kbHubRenderList();
+  }
+  function kbHubRender(d){
+    if(!kbHubBody) return;
+    kbHubData=d||{};
+    var h='<div class="kbHubWrap">'+kbHubOverview(d);
+    if(!kbHubItems.length){
+      h+='<div class="card kbSrcEmpty"><div class="beta-loading" style="justify-content:center">'+esc(tr("kbhub_empty","No keyboxes available right now"))+'</div><div class="kbSrcFoot" style="justify-content:center"><button class="pill" data-kbhub-retry="1">'+esc(tr("kbsrc_retry","Retry"))+'</button></div></div></div>';
+      kbHubBody.innerHTML=h;
+      kbHubSummary(d);
+      return;
+    }
+    h+='<div class="card kbHubTools">';
+    h+='<input class="inp kbHubSearch" id="kbHubSearch" placeholder="'+esc(tr("kbhub_search","Search ID, device, source…"))+'" value="'+esc(kbHubQuery)+'" autocomplete="off" spellcheck="false">';
+    h+='<div class="kbHubFilters">';
+    [["all",tr("kbhub_all","All")],["strong",tr("kbhub_strong","Strong")],["device",tr("kbhub_device","Device")],["rkp","RKP"]].forEach(function(f){ h+='<button class="pill'+(kbHubFilter===f[0]?" solid":"")+'" data-kbhub-filter="'+f[0]+'">'+esc(f[1])+'</button>'; });
+    h+='</div><div class="kbHubListMeta" id="kbHubListMeta"></div></div>';
+    h+='<div id="kbHubList"></div></div>';
+    kbHubBody.innerHTML=h;
+    kbHubRenderList();
+    kbHubSummary(d);
+  }
+  function kbHubLoad(){
+    var token=++kbHubToken;
+    if(kbHubSub) kbHubSub.textContent=tr("kbhub_loading","Loading Keybox Hub…");
+    if(kbHubBody) kbHubBody.innerHTML='<div class="card kbSrcEmpty"><div class="beta-loading"><span class="spin"></span><span>'+esc(tr("kbhub_loading","Loading Keybox Hub…"))+'</span></div></div>';
+    var ts=Date.now();
+    function getJson(url){ return fetch(url+(url.indexOf("?")>=0?"&":"?")+"ts="+ts,{cache:"no-store"}).then(function(r){ if(!r.ok) throw 0; return r.json(); }); }
+    Promise.all([getJson(KB_HUB_API),getJson(KB_HUB_KEYS).catch(function(){ return null; })]).then(function(res){
+      if(token!==kbHubToken) return;
+      var d=res[0]||{},arr=kbHubItemsFrom(d,res[1]);
+      arr.sort(function(a,b){
+        var sa=String(a.status||"").toLowerCase()==="strong"?0:1,sb=String(b.status||"").toLowerCase()==="strong"?0:1;
+        if(sa!==sb) return sa-sb;
+        return (Date.parse(b.uploaded_at||"")||0)-(Date.parse(a.uploaded_at||"")||0);
+      });
+      kbHubItems=arr; kbHubRender(d);
+    }).catch(function(){
+      if(token!==kbHubToken) return;
+      kbHubData=null;kbHubItems=[];
+      if(kbHubBody) kbHubBody.innerHTML='<div class="card kbSrcEmpty"><div class="beta-loading"><span>'+esc(tr("kbhub_fail","Could not load Keybox Hub"))+'</span></div><div class="kbSrcFoot" style="justify-content:center"><button class="pill" data-kbhub-retry="1">'+esc(tr("kbsrc_retry","Retry"))+'</button></div></div>';
+      if(kbHubSub) kbHubSub.textContent=tr("kbhub_fail","Could not load Keybox Hub");
+    });
+  }
+  function kbHubOpen(){ if(!kbHubOverlay) return; kbHubOverlay.style.display="flex"; kbHubLoad(); }
+  function kbHubClose(){ kbHubToken++; if(kbHubOverlay) kbHubOverlay.style.display="none"; }
+  function kbHubApplyAt(i){
+    var k=kbHubItems[i]; if(!k) return;
+    var url=String(k.download_url||""); if(!/^https:\/\//.test(url)){ toast(tr("kb_ent_fail","Download/apply failed"),3500); return; }
+    kbHubClose();
+    kbEntryApply({name:"keybox_hub_"+k.id,url:url,fmt:"plain"},"Keybox Hub #"+k.id);
+  }
+  function kbHubApplyProfile(kind,url){
+    if(!/^https:\/\//.test(String(url||""))){ toast(tr("kb_ent_fail","Download/apply failed"),3500); return; }
+    var label=kind==="best"?tr("kbhub_best","Best"):(kind==="rkp"?"RKP":"HW");
+    kbHubClose();
+    kbEntryApply({name:"keybox_hub_"+kind,url:url,fmt:"plain"},"Keybox Hub "+label);
+  }
+  function kbHubOpenSite(){
+    var url=KB_HUB_BASE+"/";
+    ksuExec("am start -a android.intent.action.VIEW -d "+shq(url)+" >/dev/null 2>&1; echo AM_RC=$?").then(function(r){
+      if((r.stdout||"").indexOf("AM_RC=0")<0){
+        try{ if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(url); }catch(e){}
+        toast(tr("kbhub_site_fail","Could not open browser; link copied"),3500);
+      }
+    });
+  }
+  var kbHubBackBtn=document.getElementById("kbHubBack"); if(kbHubBackBtn) kbHubBackBtn.addEventListener("click",kbHubClose);
+  var kbHubRefreshBtn=document.getElementById("kbHubRefresh"); if(kbHubRefreshBtn) kbHubRefreshBtn.addEventListener("click",function(){ kbHubLoad(); });
+  if(kbHubBody) kbHubBody.addEventListener("click",function(e){
+    var t=e.target;
+    var ap=t&&t.closest?t.closest("[data-kbhub-apply]"):null;
+    if(ap){ kbHubApplyAt(parseInt(ap.getAttribute("data-kbhub-apply"),10)); return; }
+    var dl=t&&t.closest?t.closest("[data-kbhub-dl]"):null;
+    if(dl){ kbHubApplyProfile(dl.getAttribute("data-kbhub-dl"),dl.getAttribute("data-kbhub-url")); return; }
+    var ft=t&&t.closest?t.closest("[data-kbhub-filter]"):null;
+    if(ft){ kbHubSetFilter(ft.getAttribute("data-kbhub-filter")); return; }
+    var cl=t&&t.closest?t.closest("[data-kbhub-clear]"):null;
+    if(cl){ kbHubClearFilters(); return; }
+    var site=t&&t.closest?t.closest("[data-kbhub-site]"):null;
+    if(site){ kbHubOpenSite(); return; }
+    var cm=t&&t.closest?t.closest("[data-kbhub-comm]"):null;
+    if(cm){ kbCommOpen(); return; }
+    var rt=t&&t.closest?t.closest("[data-kbhub-retry]"):null;
+    if(rt) kbHubLoad();
+  });
+  if(kbHubBody) kbHubBody.addEventListener("input",function(e){
+    if(e.target&&e.target.id==="kbHubSearch"){ kbHubQuery=String(e.target.value||"").trim(); kbHubRenderList(); }
+  });
+
+  // ---- Keybox Hub community sources ----
+  var KB_HUB_SOURCES=KB_HUB_BASE+"/api/sources";
+  var kbCommOverlay=document.getElementById("kbHubCommOverlay"),kbCommBody=document.getElementById("kbHubCommBody"),kbCommSub=document.getElementById("kbHubCommSub");
+  var kbCommItems=[],kbCommToken=0,kbCommSeq=0,kbCommDone={};
+  function kbCommCopy(t){
+    function done(){ toast(tr("kbhub_comm_copied","URL copied"),2000); }
+    function fallback(){ var ta=document.createElement("textarea"); ta.value=t; ta.style.position="fixed"; ta.style.opacity="0"; document.body.appendChild(ta); ta.select(); try{ document.execCommand("copy"); done(); }catch(e){} document.body.removeChild(ta); }
+    try{ if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(t).then(done,fallback); return; } }catch(e){}
+    fallback();
+  }
+  function kbCommIsCatalog(url){
+    var p=String(url||"").split(/[?#]/)[0].toLowerCase();
+    return /\/catalog(\.json)?\/?$/.test(p)||/\.json$/.test(p);
+  }
+  function kbCommType(s){
+    var t=String(s&&s.type||"");
+    if(t==="raw_url") return "raw_url";
+    if(t==="telegram_channel") return "Telegram";
+    return tr("kbhub_comm_t_cat","Catalog");
+  }
+  function kbCommCanAdd(s){
+    if(!s||String(s.type||"")==="telegram_channel") return false;
+    return /^https:\/\//.test(String(s.url||""));
+  }
+  function kbCommHasUrl(url){ var u=String(url||""); return kbEntries().some(function(e){ return e&&e.url===u; }); }
+  function kbCommUniqueName(a,base){
+    var names={}; a.forEach(function(e){ if(e&&e.name) names[e.name]=1; });
+    base=String(base||"source").trim()||"source";
+    if(!names[base]) return base;
+    var i=2; while(names[base+" ("+i+")"]) i++;
+    return base+" ("+i+")";
+  }
+  function kbCommFetchText(url){
+    var base="/data/local/tmp/as_kbcomm",sid=++kbCommSeq,raw=base+"/cat_"+sid;
+    var cmd="mkdir -p "+shq(base)+" 2>/dev/null; trap 'rm -f "+raw+"' EXIT; "+kbFetchRawCmd(url,raw)+"if [ ! -s "+shq(raw)+" ]; then echo KBC_FETCH_FAIL; exit 1; fi; echo KBC_FETCH_OK; cat "+shq(raw);
+    return ksuExec(cmd).then(function(r){
+      var so=r.stdout||"",marker="KBC_FETCH_OK",i=so.indexOf(marker);
+      if(i<0) throw new Error("fetch");
+      return so.slice(i+marker.length).replace(/^\r?\n/,"");
+    });
+  }
+  function kbCommCheckCandidate(url){
+    var base="/data/local/tmp/as_kbcomm",sid=++kbCommSeq,raw=base+"/cand_"+sid+".raw",out=base+"/cand_"+sid+".xml";
+    var cmd="mkdir -p "+shq(base)+" 2>/dev/null; trap 'rm -f "+raw+" "+out+"' EXIT; "+kbEntryDecodeCmd({url:url,fmt:"plain"},raw,out)+"echo KBC_CAND_OK; rm -f "+shq(raw)+" "+shq(out);
+    return ksuExec(cmd).then(function(r){ return (r.stdout||"").indexOf("KBC_CAND_OK")>=0; }).catch(function(){ return false; });
+  }
+  function kbCommCatalog(url){
+    return kbCommFetchText(url).then(function(txt){
+      var d; try{ d=JSON.parse(txt); }catch(e){ throw new Error("json"); }
+      if(!d||!Array.isArray(d.entries)) throw new Error("json");
+      var origin="https://rawbin.dpejoh.com";
+      try{ origin=new URL(url).origin; }catch(e){}
+      var entries=d.entries.filter(function(e){ return e&&e.revoked===false&&e.source&&e.version; });
+      if(!entries.length) return [];
+      return new Promise(function(resolve){
+        var idx=0,running=0,out=[];
+        function finish(){ out.sort(function(a,b){ return a.order-b.order; }); resolve(out.map(function(c){ return {label:c.label,url:c.url}; })); }
+        function pump(){
+          while(running<3&&idx<entries.length){
+            var ord=idx,e=entries[idx++]; running++;
+            (function(ord,e){
+              var label=String(e.source)+"/"+String(e.version),cu=origin+"/key/"+encodeURIComponent(String(e.source))+"/"+encodeURIComponent(String(e.version));
+              kbCommCheckCandidate(cu).then(function(ok){
+                if(ok) out.push({label:label,url:cu,order:ord});
+              }).then(function(){ running--; pump(); });
+            })(ord,e);
+          }
+          if(running===0&&idx>=entries.length) finish();
+        }
+        pump();
+      });
+    });
+  }
+  function kbCommStatusBadge(s){
+    var st=String(s&&s.last_status||"");
+    return /^OK\b/i.test(st)?{cls:"",label:"OK"}:(st?{cls:"bad",label:"KO"}:{cls:"warn",label:"—"});
+  }
+  function kbCommCard(s,i){
+    var st=kbCommStatusBadge(s),url=String(s&&s.url||""),added=!!kbCommDone[url];
+    if(!added&&!kbCommIsCatalog(url)&&kbCommHasUrl(url)) added=true;
+    var h='<div class="kbSrcCard" data-kbcomm="'+i+'">';
+    h+='<div class="kbSrcTop"><div class="kbSrcName">'+esc(s&&s.name||"—")+'</div><span class="badge'+(st.cls?" "+st.cls:"")+'">'+esc(st.label)+'</span></div>';
+    h+='<div class="kbSrcUrl">'+esc(url)+'</div><div class="kbSrcRows">';
+    h+=kbSrcRow(tr("kbhub_comm_type","Type"),kbCommType(s));
+    h+=kbSrcRow(tr("kbhub_comm_result","Last result"),String(s&&s.last_status||"—"));
+    h+=kbSrcRow(tr("kbhub_comm_checked","Last checked"),kbHubDateTime(s&&s.last_fetched_at));
+    h+='</div><div class="kbSrcFoot">';
+    h+='<button class="pill" data-kbcomm-copy="'+i+'">'+esc(tr("kbhub_comm_copy","Copy URL"))+'</button>';
+    if(added) h+='<button class="pill" disabled>'+esc(tr("kbhub_comm_added","Added"))+'</button>';
+    else if(kbCommCanAdd(s)) h+='<button class="pill solid" data-kbcomm-add="'+i+'">'+esc(tr("kbhub_comm_add","Add source"))+'</button>';
+    else h+='<button class="pill" disabled>'+esc(tr("kbhub_comm_copy_only","Copy only"))+'</button>';
+    h+='</div></div>';
+    return h;
+  }
+  function kbCommRender(){
+    if(!kbCommBody) return;
+    if(kbCommSub) kbCommSub.textContent=kbCommItems.length+" "+tr("kbhub_comm_n","sources");
+    if(!kbCommItems.length){
+      kbCommBody.innerHTML='<div class="card kbSrcEmpty"><div class="beta-loading" style="justify-content:center">'+esc(tr("kbhub_comm_empty","No sources available"))+'</div></div>';
+      return;
+    }
+    var h='<p class="kbHubCommNote">'+esc(tr("kbhub_comm_note","Copy the URL or add it to custom sources (Keybox → Source keyboxes)."))+'</p><div class="kbSrcGrid">';
+    kbCommItems.forEach(function(s,i){ h+=kbCommCard(s,i); });
+    h+='</div>';
+    kbCommBody.innerHTML=h;
+  }
+  function kbCommLoad(){
+    var token=++kbCommToken;
+    if(!kbCommOverlay) return;
+    if(kbCommSub) kbCommSub.textContent=tr("kbhub_comm_loading","Loading sources…");
+    if(kbCommBody) kbCommBody.innerHTML='<div class="card kbSrcEmpty"><div class="beta-loading"><span class="spin"></span><span>'+esc(tr("kbhub_comm_loading","Loading sources…"))+'</span></div></div>';
+    fetch(KB_HUB_SOURCES+"?ts="+Date.now(),{cache:"no-store"}).then(function(r){ if(!r.ok) throw 0; return r.json(); }).then(function(d){
+      if(token!==kbCommToken) return;
+      kbCommItems=(d&&Array.isArray(d.sources))?d.sources:[];
+      kbCommRender();
+    }).catch(function(){
+      if(token!==kbCommToken) return;
+      kbCommItems=[];
+      if(kbCommSub) kbCommSub.textContent=tr("kbhub_comm_fail","Could not load sources");
+      if(kbCommBody) kbCommBody.innerHTML='<div class="card kbSrcEmpty"><div class="beta-loading" style="justify-content:center">'+esc(tr("kbhub_comm_fail","Could not load sources"))+'</div><div class="kbSrcFoot" style="justify-content:center"><button class="pill" data-kbcomm-retry="1">'+esc(tr("kbsrc_retry","Retry"))+'</button></div></div>';
+    });
+  }
+  function kbCommOpen(){ if(!kbCommOverlay) return; kbCommOverlay.style.display="flex"; kbCommLoad(); }
+  function kbCommClose(){ kbCommToken++; if(kbCommOverlay) kbCommOverlay.style.display="none"; }
+  function kbCommMarkAdded(btn){ if(!btn) return; btn.disabled=true; btn.className="pill"; btn.textContent=tr("kbhub_comm_added","Added"); btn.removeAttribute("data-kbcomm-add"); }
+  function kbCommAddRaw(src,btn){
+    if(!src||!kbCommCanAdd(src)) return;
+    if(kbCommHasUrl(src.url)){ kbCommDone[src.url]=true; kbCommMarkAdded(btn); toast(tr("kbhub_comm_exists","Source already added"),2500); return; }
+    var a=kbEntries(); a.push({name:kbCommUniqueName(a,src.name||"community"),url:src.url,fmt:"plain"});
+    kbEntriesSave(a); kbCommDone[src.url]=true; if(typeof renderKbEntries==="function") renderKbEntries(); kbCommMarkAdded(btn);
+    toast(tr("kbhub_comm_saved","Source added"),3000);
+  }
+  function kbCommAddCatalog(src,btn){
+    if(!src||!btn||btn.disabled) return;
+    btn.disabled=true; btn.textContent=tr("kbhub_comm_add_busy","Adding…");
+    kbCommCatalog(src.url).then(function(cands){
+      if(!cands.length){ btn.disabled=false; btn.textContent=tr("kbhub_comm_add","Add source"); toast(tr("kbhub_comm_resolve_fail","Could not read catalog"),3500); return; }
+      var a=kbEntries(),urls={};
+      a.forEach(function(e){ if(e&&e.url) urls[e.url]=1; });
+      var added=0,existing=0;
+      cands.forEach(function(c){
+        if(urls[c.url]){ existing++; return; }
+        var nm=(src.name||"community")+" · "+c.label;
+        a.push({name:kbCommUniqueName(a,nm),url:c.url,fmt:"plain"}); urls[c.url]=1; added++;
+      });
+      if(added) kbEntriesSave(a);
+      if(typeof renderKbEntries==="function" && added) renderKbEntries();
+      kbCommDone[src.url]=true;
+      kbCommMarkAdded(btn);
+      if(added) toast(tr("kbhub_comm_added_n","Added {n} sources").replace("{n}",String(added))+(existing?(" · "+existing+" "+tr("kbhub_comm_exists_n","already present")):""),3500);
+      else toast(tr("kbhub_comm_exists","Source already added"),3000);
+    }).catch(function(){
+      btn.disabled=false; btn.textContent=tr("kbhub_comm_add","Add source");
+      toast(tr("kbhub_comm_resolve_fail","Could not read catalog"),3500);
+    });
+  }
+  var kbCommBackBtn=document.getElementById("kbHubCommBack"); if(kbCommBackBtn) kbCommBackBtn.addEventListener("click",kbCommClose);
+  var kbCommRefreshBtn=document.getElementById("kbHubCommRefresh"); if(kbCommRefreshBtn) kbCommRefreshBtn.addEventListener("click",kbCommLoad);
+  if(kbCommBody) kbCommBody.addEventListener("click",function(e){
+    var t=e.target;
+    var cp=t&&t.closest?t.closest("[data-kbcomm-copy]"):null;
+    if(cp){ var ci=parseInt(cp.getAttribute("data-kbcomm-copy"),10),cs=kbCommItems[ci]; if(cs&&cs.url) kbCommCopy(cs.url); return; }
+    var ad=t&&t.closest?t.closest("[data-kbcomm-add]"):null;
+    if(ad){ var ai=parseInt(ad.getAttribute("data-kbcomm-add"),10),as=kbCommItems[ai]; if(as){ if(kbCommIsCatalog(as.url)) kbCommAddCatalog(as,ad); else kbCommAddRaw(as,ad); } return; }
+    var rt=t&&t.closest?t.closest("[data-kbcomm-retry]"):null;
+    if(rt) kbCommLoad();
   });
 
   // ---- add-package dialog ----
@@ -1079,7 +1603,7 @@
     pt:{t_kb_deleted:"Keybox excluído",fm_s_name:"Nome",fm_s_date:"Data",fm_s_size:"Tamanho",fm_s_type:"Tipo",fm_all:"Todos os arquivos",u_min:"min",u_h:"h",v_auto:"auto",spoofing:"A simular",kb_auto:"Verificação automática",t_applied:"Aplicado ✅",t_applying:"A aplicar",t_back_kb:"De volta ao keybox automático",t_back_fp:"De volta ao fingerprint automático",t_applied_next:"Aplicado na próxima atualização",t_log_timeout:"A recolha de logs expirou",t_kb_imported:"Keybox importado:",t_kb_selected:"Keybox selecionado:",ck_selk:"Keybox selecionado",t_no_apps:"Sem apps",fm_sel_fp:"Selecionar fingerprint",fm_sel_kb:"Selecionar keybox",wv_run:"Executar",wv_running:"A executar…",wv_tap_again:"Toque de novo",wv_perm:"PERMANENTE e não pode ser revertido. Toque de novo para confirmar.",wv_installed:"Keybox L1 instalado. Reinstala o Netflix para aplicar.",wv_failed:"Falhou, veja os logs",wv_ok:"Keybox Widevine L1 instalado",wv_fail_toast:"A correção do Widevine falhou",wv_unsup:"Não suportado neste dispositivo",wv_unsup2:"KmInstallKeybox ausente; este dispositivo não é suportado",sec_auto:"Automático",sec_set:"Definições",sec_comm:"Comunidade e suporte",sec_fpsrc:"Fonte do fingerprint",sec_media:"Multimédia",sec_target:"Segmentação",wv_t:"Correção Widevine L1",wv_s:"Apenas Qualcomm · toque para restaurar L1",at_t:"Segmentação automática",at_s:"Adicionar automaticamente apps recém-instaladas à lista de alvos",iv_title:"Intervalo de verificação",iv_desc:"Com que frequência o DoctorStrong verifica o keybox e o fingerprint.",iv_min:"Minutos",done:"Concluído",cfg_mode:"Modo de atestação",cfg_auto_s:"Deixe o keystore decidir",cfg_gen_s:"Construir toda a cadeia de certificados",cfg_hack_s:"Corrigir apenas o certificado folha",cfg_default:"Padrão",kbp_sel:"Selecionar",add:"Adicionar",pkg_desc:"Adicione um pacote que não está na lista, pelo seu id de aplicação.",fm_title:"Selecionar ficheiro",beta_t:"Fingerprints beta",beta_s:"cubs · kodiak · verified STRONG",patch_fill:"Preencher a partir do fingerprint",patch_desc:"O patch atestado segue o fingerprint. Substitua uma partição só se uma app precisar.",spp_s2:"Igualar a atestação ao fingerprint",tgt_s:"Apps, modo, keybox e patch",logs_s:"Guardar um pacote de diagnóstico",comm_s1:"Canal do Telegram · keyboxes e novidades",comm_s2:"Telegram · novidades e suporte",coffee_t:"Paga-me um café",coffee_s:"Apoiar o desenvolvimento",lang_title:"Idioma",auto:"Atualização automática",fp_t:"Fingerprint",fp_s:"Atualização horária do Pixel Canary",kb_t:"Keybox",kb_s:"Verificação horária, grava só se for novo",status:"Status do keybox",ind_t:"Indicador",ind_s:"Mostrar prefixo de status na descrição",rs_t:"Bloquear ROM spoof",rs_s:"Desativar PixelProps / pihooks",int_t:"Intervalo",donate:"Doar",ckbx:"Keybox próprio",ck_t:"Keybox próprio",ck_s:"Usa o teu keybox, download automático desligado",ck_pick:"Escolher ficheiro keybox",ck_none:"Nenhum ficheiro selecionado",ck_have:"keybox.xml",ck_bad:"Keybox inválido",ck_sel:"Keybox selecionado:",fm_new:"Mais recentes",fm_old:"Mais antigos",fm_empty:"Pasta vazia",fm_cancel:"Cancelar",pak:"Apps alvo",pak_t:"Apps alvo",pak_s:"Escolhe apps, modo e keybox",pak_search:"Procurar apps",pak_default:"Keybox padrão",pak_import:"Importar ficheiro keybox…",pak_mode:"Modo",pak_auto:"Auto",pak_auto_s:"Deixa o DoctorStrong decidir",pak_gen:"Gerar",pak_gen_s:"Gerar toda a cadeia de certificados (!)",pak_hack:"Hack",pak_hack_s:"Alterar o certificado folha (?)",pak_keybox:"Keybox",pak_apply:"Aplicar",pak_ok:"OK",logs:"Coletar logs",logs_run:"Coletando…",logs_done:"Salvo:",logs_fail:"Falhou, execute via shell root",logs_slow:"Ainda em execução, veja /sdcard",tab_main:"Configuração",tab_adv:"Avançado",adv:"Avançado",spoofvars:"Variáveis de spoof",pak_menu:"Menu",pak_selall:"Selecionar tudo",pak_unnec:"Remover as desnecessárias",pak_add_dlg:"Adicionar pacote",pak_add_ph2:"nome.pacote",pak_selall_done:"Todas as apps selecionadas",pak_unnec_done:"Apps desnecessárias removidas",adv_note:"Isto é para casos raros. Deixa nos valores padrão a não ser que uma app precise, são os padrões que passam STRONG.",theme:"Tema",th_sys:"Sistema",th_light:"Claro",th_dark:"Escuro",ind_fetch:"A obter estado…",ind_ok:"Indicador de estado reposto",ind_fail:"Estado não obtido, sem ligação? A verificação horária repõe-o",spf_t:"Falsificar props do sistema",spf_s:"Desliga se uma app de banco ou carteira falhar",imp_t:"Importar fingerprint",imp_s:"Carrega um ficheiro pif.json ou pif.prop",hrm_t:"Ocultar identidade da ROM",hrm_s:"Oculta também a versão da ROM e o carregamento rápido",spp_t:"Falsificar patch de segurança",spp_s:"Mantém a data do patch igual à atestada, desligado mostra a real após reiniciar",applied:"Aplicado, a reiniciar o Play Integrity",imp_run:"A importar…",imp_ok:"Fingerprint importado",imp_bad:"Falha ao importar",imp_none:"Não é um ficheiro pif.json / pif.prop",pak_add:"Adicionar pacote",pak_add_ph:"com.example.app",pak_add_bad:"Escreve um nome de pacote válido",rst:"Redefinir",rst_t:"Restaurar padrões",rst_s:"Desfazer todos os ajustes daqui e executar o Action novamente",rst_dlg:"Restaurar padrões?",rst_body:"Todos os interruptores, variáveis de spoof, o intervalo de verificação e os pacotes personalizados voltam aos padrões de instalação, e o fingerprint baixado substitui um importado. Seu keybox e as atribuições por app são mantidos. Em seguida o Action roda de novo.",rst_ok:"Redefinir",rst_done:"Padrões restaurados, Action em execução",rst_fail:"Falha ao redefinir, execute reset_defaults.sh em um shell root"},
     de:{t_kb_deleted:"Keybox gelöscht",fm_s_name:"Name",fm_s_date:"Datum",fm_s_size:"Größe",fm_s_type:"Typ",fm_all:"Alle Dateien",u_min:"Min",u_h:"Std",v_auto:"auto",spoofing:"Tarnt als",kb_auto:"Auto-Prüfung",t_applied:"Übernommen ✅",t_applying:"Wird übernommen",t_back_kb:"Zurück zur automatischen Keybox",t_back_fp:"Zurück zum automatischen Fingerprint",t_applied_next:"Wird bei der nächsten Aktualisierung übernommen",t_log_timeout:"Log-Sammlung hat das Zeitlimit überschritten",t_kb_imported:"Keybox importiert:",t_kb_selected:"Keybox ausgewählt:",ck_selk:"Gewählte Keybox",t_no_apps:"Keine Apps",fm_sel_fp:"Fingerprint wählen",fm_sel_kb:"Keybox wählen",wv_run:"Ausführen",wv_running:"Läuft…",wv_tap_again:"Nochmal tippen",wv_perm:"DAUERHAFT und nicht umkehrbar. Zum Bestätigen nochmal tippen.",wv_installed:"L1-Keybox installiert. Netflix neu installieren, um es anzuwenden.",wv_failed:"Fehlgeschlagen, siehe Logs",wv_ok:"Widevine-L1-Keybox installiert",wv_fail_toast:"Widevine-Fix fehlgeschlagen",wv_unsup:"Auf diesem Gerät nicht unterstützt",wv_unsup2:"KmInstallKeybox nicht vorhanden, dieses Gerät wird nicht unterstützt",sec_auto:"Automatisch",sec_set:"Einstellungen",sec_comm:"Community & Support",sec_fpsrc:"Fingerprint-Quelle",sec_media:"Medien",sec_target:"Zielauswahl",wv_t:"Widevine-L1-Fix",wv_s:"Nur Qualcomm · zum Wiederherstellen von L1 tippen",at_t:"Auto-Zielauswahl",at_s:"Neu installierte Apps automatisch zur Zielliste hinzufügen",iv_title:"Prüfintervall",iv_desc:"Wie oft DoctorStrong Keybox und Fingerprint erneut prüft.",iv_min:"Minuten",done:"Fertig",cfg_mode:"Attestierungsmodus",cfg_auto_s:"Den Keystore entscheiden lassen",cfg_gen_s:"Ganze Zertifikatskette erstellen",cfg_hack_s:"Nur das Leaf-Zertifikat patchen",cfg_default:"Standard",kbp_sel:"Auswählen",add:"Hinzufügen",pkg_desc:"Ein nicht gelistetes Paket über seine App-ID hinzufügen.",fm_title:"Datei wählen",beta_t:"Beta-Fingerprints",beta_s:"cubs · kodiak · verified STRONG",patch_fill:"Aus Fingerprint füllen",patch_desc:"Der attestierte Patch folgt dem Fingerprint. Eine Partition nur überschreiben, wenn eine App es braucht.",spp_s2:"Attestierung an den Fingerprint angleichen",tgt_s:"Apps, Modus, Keybox & Patch",logs_s:"Ein Diagnosepaket speichern",comm_s1:"Telegram-Kanal · Keyboxes & Updates",comm_s2:"Telegram · News & Support",coffee_t:"Spendier mir einen Kaffee",coffee_s:"Entwicklung unterstützen",lang_title:"Sprache",auto:"Auto-Update",fp_t:"Fingerprint",fp_s:"Stündliche Pixel-Canary-Aktualisierung",kb_t:"Keybox",kb_s:"Stündlich prüfen, nur bei Neuerem schreiben",status:"Keybox-Status",ind_t:"Statusanzeige",ind_s:"Statuspräfix in der Beschreibung",rs_t:"ROM-Spoof blockieren",rs_s:"PixelProps / pihooks deaktivieren",int_t:"Intervall",donate:"Spenden",ckbx:"Eigene Keybox",ck_t:"Eigene Keybox",ck_s:"Eigene Keybox verwenden, Auto-Download aus",ck_pick:"Keybox-Datei wählen",ck_none:"Keine Datei gewählt",ck_have:"keybox.xml",ck_bad:"Keine gültige Keybox",ck_sel:"Gewählte Keybox:",fm_new:"Neueste",fm_old:"Älteste",fm_empty:"Leerer Ordner",fm_cancel:"Abbrechen",pak:"Ziel-Apps",pak_t:"Ziel-Apps",pak_s:"Apps, Modus & Keybox wählen",pak_search:"Apps suchen",pak_default:"Standard-Keybox",pak_import:"Keybox-Datei importieren…",pak_mode:"Modus",pak_auto:"Auto",pak_auto_s:"DoctorStrong entscheiden lassen",pak_gen:"Erzeugen",pak_gen_s:"Ganze Zertifikatskette erzeugen (!)",pak_hack:"Hack",pak_hack_s:"Leaf-Zertifikat verändern (?)",pak_keybox:"Keybox",pak_apply:"Übernehmen",pak_ok:"OK",logs:"Logs sammeln",logs_run:"Sammle…",logs_done:"Gespeichert:",logs_fail:"Fehlgeschlagen, per Root-Shell ausführen",logs_slow:"Läuft noch, siehe /sdcard",tab_main:"Konfiguration",tab_adv:"Erweitert",adv:"Erweitert",spoofvars:"Spoof-Variablen",pak_menu:"Menü",pak_selall:"Alle auswählen",pak_unnec:"Unnötige abwählen",pak_add_dlg:"Paket hinzufügen",pak_add_ph2:"paket.name",pak_selall_done:"Alle Apps ausgewählt",pak_unnec_done:"Unnötige Apps abgewählt",adv_note:"Das ist für Sonderfälle. Lass die Standardwerte, solange keine App etwas anderes braucht, sie sind es, die STRONG bestehen.",theme:"Design",th_sys:"System",th_light:"Hell",th_dark:"Dunkel",ind_fetch:"Status wird geholt…",ind_ok:"Statusanzeige wiederhergestellt",ind_fail:"Status nicht geholt, keine Verbindung? Die stündliche Prüfung holt ihn nach",spf_t:"System-Props spoofen",spf_s:"Aus, wenn eine Wallet- oder Banking-App streikt",imp_t:"Fingerprint importieren",imp_s:"Eine pif.json- oder pif.prop-Datei laden",hrm_t:"ROM-Identität verbergen",hrm_s:"Verbirgt auch ROM-Version und Schnellladeschalter",spp_t:"Sicherheitspatch spoofen",spp_s:"Hält das System-Patchdatum gleich dem attestierten, aus zeigt nach einem Neustart das echte",applied:"Übernommen, Play Integrity wird neu gestartet",imp_run:"Importiere…",imp_ok:"Fingerprint importiert",imp_bad:"Import fehlgeschlagen",imp_none:"Keine pif.json- / pif.prop-Datei",pak_add:"Paket hinzufügen",pak_add_ph:"com.example.app",pak_add_bad:"Gib einen gültigen Paketnamen ein",rst:"Zurücksetzen",rst_t:"Auf Standard zurücksetzen",rst_s:"Alle Schalter hier zurücknehmen und Action erneut ausführen",rst_dlg:"Auf Standard zurücksetzen?",rst_body:"Alle Schalter, Spoof-Variablen, das Prüfintervall und eigene Pakete kehren zu den Installationsstandards zurück, der geladene Fingerprint ersetzt einen importierten. Deine Keybox und die Keybox-Zuweisungen pro App bleiben erhalten. Danach läuft Action erneut.",rst_ok:"Zurücksetzen",rst_done:"Standards wiederhergestellt, Action läuft",rst_fail:"Zurücksetzen fehlgeschlagen, reset_defaults.sh in einer Root-Shell ausführen"},
     fr:{t_kb_deleted:"Keybox supprimé",fm_s_name:"Nom",fm_s_date:"Date",fm_s_size:"Taille",fm_s_type:"Type",fm_all:"Tous les fichiers",u_min:"min",u_h:"h",v_auto:"auto",spoofing:"Imitation",kb_auto:"Vérif. auto",t_applied:"Appliqué ✅",t_applying:"Application",t_back_kb:"Retour au keybox automatique",t_back_fp:"Retour au fingerprint automatique",t_applied_next:"Appliqué à la prochaine actualisation",t_log_timeout:"La collecte des journaux a expiré",t_kb_imported:"Keybox importé :",t_kb_selected:"Keybox sélectionné :",ck_selk:"Keybox sélectionné",t_no_apps:"Aucune appli",fm_sel_fp:"Choisir un fingerprint",fm_sel_kb:"Choisir un keybox",wv_run:"Lancer",wv_running:"En cours…",wv_tap_again:"Touchez encore",wv_perm:"PERMANENT et irréversible. Touchez encore pour confirmer.",wv_installed:"Keybox L1 installé. Réinstallez Netflix pour appliquer.",wv_failed:"Échec, voir les journaux",wv_ok:"Keybox Widevine L1 installé",wv_fail_toast:"Le correctif Widevine a échoué",wv_unsup:"Non pris en charge sur cet appareil",wv_unsup2:"KmInstallKeybox absent, cet appareil n'est pas pris en charge",sec_auto:"Automatique",sec_set:"Paramètres",sec_comm:"Communauté & support",sec_fpsrc:"Source du fingerprint",sec_media:"Média",sec_target:"Ciblage",wv_t:"Correctif Widevine L1",wv_s:"Qualcomm uniquement · touchez pour restaurer L1",at_t:"Ciblage automatique",at_s:"Ajouter automatiquement les applis nouvellement installées à la liste des cibles",iv_title:"Intervalle de vérification",iv_desc:"À quelle fréquence DoctorStrong revérifie le keybox et le fingerprint.",iv_min:"Minutes",done:"Terminé",cfg_mode:"Mode d'attestation",cfg_auto_s:"Laisser le keystore décider",cfg_gen_s:"Construire toute la chaîne de certificats",cfg_hack_s:"Modifier seulement le certificat feuille",cfg_default:"Par défaut",kbp_sel:"Sélectionner",add:"Ajouter",pkg_desc:"Ajoutez un paquet absent de la liste, par son id d'application.",fm_title:"Choisir un fichier",beta_t:"Fingerprints beta",beta_s:"cubs · kodiak · verified STRONG",patch_fill:"Remplir depuis le fingerprint",patch_desc:"Le correctif attesté suit le fingerprint. Ne remplacez une partition que si une appli l'exige.",spp_s2:"Aligner l'attestation sur le fingerprint",tgt_s:"Applis, mode, keybox & correctif",logs_s:"Enregistrer un lot de diagnostic",comm_s1:"Canal Telegram · keyboxes & mises à jour",comm_s2:"Telegram · actus & support",coffee_t:"Offre-moi un café",coffee_s:"Soutenir le développement",lang_title:"Langue",auto:"Mise à jour auto",fp_t:"Fingerprint",fp_s:"Rafraîchissement horaire depuis Pixel Canary",kb_t:"Keybox",kb_s:"Vérification horaire, écrit seulement si plus récent",status:"Statut keybox",ind_t:"Indicateur",ind_s:"Afficher le préfixe d'état",rs_t:"Bloquer le spoof ROM",rs_s:"Désactiver PixelProps / pihooks",int_t:"Intervalle",donate:"Faire un don",ckbx:"Keybox personnelle",ck_t:"Keybox personnelle",ck_s:"Utiliser votre keybox, téléchargement auto désactivé",ck_pick:"Choisir un fichier keybox",ck_none:"Aucun fichier sélectionné",ck_have:"keybox.xml",ck_bad:"Keybox invalide",ck_sel:"Keybox sélectionnée :",fm_new:"Plus récents",fm_old:"Plus anciens",fm_empty:"Dossier vide",fm_cancel:"Annuler",pak:"Applis ciblées",pak_t:"Applis ciblées",pak_s:"Choisir applis, mode et keybox",pak_search:"Rechercher des applis",pak_default:"Keybox par défaut",pak_import:"Importer un fichier keybox…",pak_mode:"Mode",pak_auto:"Auto",pak_auto_s:"Laisser DoctorStrong décider",pak_gen:"Générer",pak_gen_s:"Générer toute la chaîne de certificats (!)",pak_hack:"Hack",pak_hack_s:"Modifier le certificat feuille (?)",pak_keybox:"Keybox",pak_apply:"Appliquer",pak_ok:"OK",logs:"Collecter les journaux",logs_run:"Collecte…",logs_done:"Enregistré :",logs_fail:"Échec, lancez via un shell root",logs_slow:"Toujours en cours, voir /sdcard",tab_main:"Configuration",tab_adv:"Avancé",adv:"Avancé",spoofvars:"Variables de spoof",pak_menu:"Menu",pak_selall:"Tout sélectionner",pak_unnec:"Décocher les inutiles",pak_add_dlg:"Ajouter un paquet",pak_add_ph2:"nom.du.paquet",pak_selall_done:"Toutes les applis sélectionnées",pak_unnec_done:"Applis inutiles décochées",adv_note:"C'est pour les cas particuliers. Laissez les valeurs par défaut sauf si une appli l'exige, ce sont elles qui passent STRONG.",theme:"Thème",th_sys:"Système",th_light:"Clair",th_dark:"Sombre",ind_fetch:"Récupération du statut…",ind_ok:"Indicateur de statut rétabli",ind_fail:"Statut non récupéré, pas de connexion ? La vérification horaire le remet",spf_t:"Falsifier les props système",spf_s:"Désactivez si une appli bancaire ou de paiement échoue",imp_t:"Importer un fingerprint",imp_s:"Charger un fichier pif.json ou pif.prop",hrm_t:"Masquer l'identité de la ROM",hrm_s:"Masque aussi la version de la ROM et la charge rapide",spp_t:"Falsifier le correctif de sécurité",spp_s:"Garde la date du correctif égale à celle attestée, désactivé, la vraie revient après un redémarrage",applied:"Appliqué, redémarrage de Play Integrity",imp_run:"Importation…",imp_ok:"Fingerprint importé",imp_bad:"Échec de l'import",imp_none:"Ce n'est pas un fichier pif.json / pif.prop",pak_add:"Ajouter un paquet",pak_add_ph:"com.example.app",pak_add_bad:"Saisissez un nom de paquet valide",rst:"Réinitialiser",rst_t:"Rétablir les valeurs par défaut",rst_s:"Annuler tous les réglages ici et relancer Action",rst_dlg:"Rétablir les valeurs par défaut ?",rst_body:"Tous les interrupteurs, les variables de spoof, l'intervalle de vérification et les paquets personnalisés reviennent aux valeurs d'installation, et le fingerprint téléchargé remplace celui importé. Votre keybox et les attributions par application sont conservées. Action est ensuite relancé.",rst_ok:"Réinitialiser",rst_done:"Valeurs rétablies, Action en cours",rst_fail:"Échec, lancez reset_defaults.sh depuis un shell root"},
-    it:{t_kb_deleted:"Keybox eliminato",fm_s_name:"Nome",fm_s_date:"Data",fm_s_size:"Dimensione",fm_s_type:"Tipo",fm_all:"Tutti i file",u_min:"min",u_h:"h",v_auto:"auto",spoofing:"Spoofing",kb_auto:"Controllo automatico",t_applied:"Applicato ✅",t_applying:"Applicazione",t_back_kb:"Tornato al keybox automatico",t_back_fp:"Tornato al fingerprint automatico",t_applied_next:"Applicato al prossimo aggiornamento",t_log_timeout:"Raccolta log scaduta",t_kb_imported:"Keybox importato:",t_kb_selected:"Keybox selezionato:",ck_selk:"Keybox selezionata",t_no_apps:"Nessuna app",fm_sel_fp:"Seleziona fingerprint",fm_sel_kb:"Seleziona keybox",wv_run:"Esegui",wv_running:"In esecuzione…",wv_tap_again:"Tocca di nuovo",wv_perm:"PERMANENTE e non reversibile. Tocca di nuovo per confermare.",wv_installed:"Keybox L1 installato. Reinstalla Netflix per applicare.",wv_failed:"Non riuscito, vedi i log",wv_ok:"Keybox Widevine L1 installato",wv_fail_toast:"Correzione Widevine non riuscita",wv_unsup:"Non supportato su questo dispositivo",wv_unsup2:"KmInstallKeybox assente, dispositivo non supportato",sec_auto:"Automatico",sec_set:"Impostazioni",sec_comm:"Community e supporto",sec_fpsrc:"Origine del fingerprint",sec_media:"Media",sec_target:"Targeting",wv_t:"Correzione Widevine L1",wv_s:"Solo Qualcomm · tocca per ripristinare L1",at_t:"Targeting automatico",at_s:"Aggiungi automaticamente le app appena installate alla lista dei bersagli",iv_title:"Intervallo di controllo",iv_desc:"Con quale frequenza DoctorStrong ricontrolla keybox e fingerprint.",iv_min:"Minuti",done:"Fatto",cfg_mode:"Modalità di attestazione",cfg_auto_s:"Lascia decidere al keystore",cfg_gen_s:"Costruisci l'intera catena di certificati",cfg_hack_s:"Modifica solo il certificato foglia",cfg_default:"Predefinito",kbp_sel:"Seleziona",add:"Aggiungi",pkg_desc:"Aggiungi un pacchetto non elencato tramite il suo id applicazione.",fm_title:"Seleziona file",beta_t:"Fingerprint beta",beta_s:"cubs · kodiak · verified STRONG",patch_fill:"Compila dal fingerprint",patch_desc:"La patch attestata segue il fingerprint. Sovrascrivi una partizione solo se un'app lo richiede.",spp_s2:"Allinea l'attestazione al fingerprint",tgt_s:"App, modalità, keybox e patch",logs_s:"Salva un pacchetto diagnostico",comm_s1:"Canale Telegram · keybox e aggiornamenti",comm_s2:"Telegram · novità e supporto",coffee_t:"Offrimi un caffè",coffee_s:"Sostieni lo sviluppo",lang_title:"Lingua",auto:"Aggiornamento automatico",fp_t:"Fingerprint",fp_s:"Aggiornamento orario da Pixel Canary",kb_t:"Keybox",kb_s:"Controllo orario, scrive solo se più recente",status:"Stato keybox",ind_t:"Indicatore",ind_s:"Mostra prefisso di stato",rs_t:"Blocca spoof ROM",rs_s:"Disattiva PixelProps / pihooks",int_t:"Intervallo",donate:"Dona",ckbx:"Keybox personale",ck_t:"Keybox personale",ck_s:"Usa la tua keybox, download automatico disattivato",ck_pick:"Scegli file keybox",ck_none:"Nessun file selezionato",ck_have:"keybox.xml",ck_bad:"Keybox non valida",ck_sel:"Keybox selezionata:",fm_new:"Più recenti",fm_old:"Più vecchi",fm_empty:"Cartella vuota",fm_cancel:"Annulla",pak:"App bersaglio",pak_t:"App bersaglio",pak_s:"Scegli app, modo e keybox",pak_search:"Cerca app",pak_default:"Keybox predefinita",pak_import:"Importa file keybox…",pak_mode:"Modo",pak_auto:"Auto",pak_auto_s:"Lascia decidere ad DoctorStrong",pak_gen:"Genera",pak_gen_s:"Genera l'intera catena di certificati (!)",pak_hack:"Hack",pak_hack_s:"Modifica il certificato foglia (?)",pak_keybox:"Keybox",pak_apply:"Applica",pak_ok:"OK",logs:"Raccogli log",logs_run:"Raccolta…",logs_done:"Salvato:",logs_fail:"Non riuscito, esegui da shell root",logs_slow:"Ancora in corso, controlla /sdcard",tab_main:"Configurazione",tab_adv:"Avanzate",adv:"Avanzate",spoofvars:"Variabili di spoof",pak_menu:"Menu",pak_selall:"Seleziona tutto",pak_unnec:"Deseleziona le superflue",pak_add_dlg:"Aggiungi pacchetto",pak_add_ph2:"nome.pacchetto",pak_selall_done:"Tutte le app selezionate",pak_unnec_done:"App superflue deselezionate",adv_note:"Sono per casi particolari. Lasciale ai valori predefiniti finché un'app non richiede altro, sono i predefiniti a passare STRONG.",theme:"Tema",th_sys:"Sistema",th_light:"Chiaro",th_dark:"Scuro",ind_fetch:"Recupero stato…",ind_ok:"Indicatore di stato ripristinato",ind_fail:"Stato non recuperato, nessuna connessione? Il controllo orario lo rimette",spf_t:"Falsifica le props di sistema",spf_s:"Disattiva se un'app bancaria o wallet non funziona",imp_t:"Importa fingerprint",imp_s:"Carica un file pif.json o pif.prop",hrm_t:"Nascondi identità ROM",hrm_s:"Nasconde anche versione ROM e ricarica rapida",spp_t:"Falsifica la patch di sicurezza",spp_s:"Tiene la data della patch di sistema uguale a quella attestata, disattivata mostra quella reale dopo un riavvio",applied:"Applicato, riavvio di Play Integrity",imp_run:"Importazione…",imp_ok:"Fingerprint importato",imp_bad:"Importazione non riuscita",imp_none:"Non è un file pif.json / pif.prop",pak_add:"Aggiungi pacchetto",pak_add_ph:"com.example.app",pak_add_bad:"Inserisci un nome pacchetto valido",rst:"Ripristino",rst_t:"Ripristina predefiniti",rst_s:"Annulla tutte le impostazioni qui e riesegui Action",rst_dlg:"Ripristinare i predefiniti?",rst_body:"Tutti gli interruttori, le variabili spoof, l'intervallo di controllo e i pacchetti personalizzati tornano ai valori di installazione e il fingerprint scaricato sostituisce quello importato. La keybox e le assegnazioni per app restano. Poi Action viene rieseguito.",rst_ok:"Ripristina",rst_done:"Predefiniti ripristinati, Action in esecuzione",rst_fail:"Ripristino fallito, esegui reset_defaults.sh da una shell root"},
+    it:{kbhub_t:"Keybox Hub",kbhub_s:"Keybox Strong da keybox.hzzmonet.io.vn",kbhub_loading:"Caricamento Keybox Hub…",kbhub_fail:"Impossibile caricare Keybox Hub",kbhub_empty:"Nessuna keybox disponibile al momento",kbhub_strong:"Strong",kbhub_device:"Device",kbhub_unknown:"Sconosciuto",kbhub_source:"Origine",kbhub_uploaded:"Caricata",kbhub_keys:"keybox",kbhub_key:"keybox",kbhub_overview:"Panoramica",kbhub_ov_strong:"Keybox Strong disponibili",kbhub_ov_device:"Disponibili solo keybox Device",kbhub_ov_none:"Nessuna keybox valida disponibile",kbhub_updated:"Aggiornato",kbhub_scanned:"Ultima scansione",kbhub_total:"Totale",kbhub_dl:"Scarica keybox",kbhub_best:"Migliore",kbhub_valid:"validi",kbhub_na:"N/D",kbhub_none:"Nessuna",kbhub_site:"Apri sito",kbhub_site_fail:"Impossibile aprire il browser; link copiato",kbhub_search:"Cerca ID, dispositivo, origine…",kbhub_all:"Tutti",kbhub_nomatch:"Nessuna keybox corrisponde ai filtri",kbhub_clear:"Azzera filtri",kbhub_serial:"Seriale",kbhub_reports:"Segnalazioni",kbhub_softban:"Softban",kbhub_comm:"Community sources",kbhub_comm_s:"URL, risultati e aggiunta rapida come fonte",kbhub_comm_n:"fonti",kbhub_comm_loading:"Caricamento fonti…",kbhub_comm_fail:"Impossibile caricare le fonti",kbhub_comm_empty:"Nessuna fonte disponibile",kbhub_comm_type:"Tipo",kbhub_comm_t_cat:"Catalogo",kbhub_comm_result:"Ultimo risultato",kbhub_comm_checked:"Ultimo controllo",kbhub_comm_copy:"Copia URL",kbhub_comm_add:"Aggiungi fonte",kbhub_comm_added:"Aggiunta",kbhub_comm_add_busy:"Aggiunta…",kbhub_comm_copy_only:"Solo copia",kbhub_comm_saved:"Fonte aggiunta",kbhub_comm_exists:"Fonte già presente",kbhub_comm_exists_n:"già presenti",kbhub_comm_added_n:"Aggiunte {n} fonti",kbhub_comm_resolve_fail:"Impossibile leggere il catalogo",kbhub_comm_copied:"URL copiato",kbhub_comm_note:"Copia l'URL o aggiungilo alle fonti personalizzate (Keybox → Source keyboxes).",t_kb_deleted:"Keybox eliminato",fm_s_name:"Nome",fm_s_date:"Data",fm_s_size:"Dimensione",fm_s_type:"Tipo",fm_all:"Tutti i file",u_min:"min",u_h:"h",v_auto:"auto",spoofing:"Spoofing",kb_auto:"Controllo automatico",t_applied:"Applicato ✅",t_applying:"Applicazione",t_back_kb:"Tornato al keybox automatico",t_back_fp:"Tornato al fingerprint automatico",t_applied_next:"Applicato al prossimo aggiornamento",t_log_timeout:"Raccolta log scaduta",t_kb_imported:"Keybox importato:",t_kb_selected:"Keybox selezionato:",ck_selk:"Keybox selezionata",t_no_apps:"Nessuna app",fm_sel_fp:"Seleziona fingerprint",fm_sel_kb:"Seleziona keybox",wv_run:"Esegui",wv_running:"In esecuzione…",wv_tap_again:"Tocca di nuovo",wv_perm:"PERMANENTE e non reversibile. Tocca di nuovo per confermare.",wv_installed:"Keybox L1 installato. Reinstalla Netflix per applicare.",wv_failed:"Non riuscito, vedi i log",wv_ok:"Keybox Widevine L1 installato",wv_fail_toast:"Correzione Widevine non riuscita",wv_unsup:"Non supportato su questo dispositivo",wv_unsup2:"KmInstallKeybox assente, dispositivo non supportato",sec_auto:"Automatico",sec_set:"Impostazioni",sec_comm:"Community e supporto",sec_fpsrc:"Origine del fingerprint",sec_media:"Media",sec_target:"Targeting",wv_t:"Correzione Widevine L1",wv_s:"Solo Qualcomm · tocca per ripristinare L1",at_t:"Targeting automatico",at_s:"Aggiungi automaticamente le app appena installate alla lista dei bersagli",iv_title:"Intervallo di controllo",iv_desc:"Con quale frequenza DoctorStrong ricontrolla keybox e fingerprint.",iv_min:"Minuti",done:"Fatto",cfg_mode:"Modalità di attestazione",cfg_auto_s:"Lascia decidere al keystore",cfg_gen_s:"Costruisci l'intera catena di certificati",cfg_hack_s:"Modifica solo il certificato foglia",cfg_default:"Predefinito",kbp_sel:"Seleziona",add:"Aggiungi",pkg_desc:"Aggiungi un pacchetto non elencato tramite il suo id applicazione.",fm_title:"Seleziona file",beta_t:"Fingerprint beta",beta_s:"cubs · kodiak · verified STRONG",patch_fill:"Compila dal fingerprint",patch_desc:"La patch attestata segue il fingerprint. Sovrascrivi una partizione solo se un'app lo richiede.",spp_s2:"Allinea l'attestazione al fingerprint",tgt_s:"App, modalità, keybox e patch",logs_s:"Salva un pacchetto diagnostico",comm_s1:"Canale Telegram · keybox e aggiornamenti",comm_s2:"Telegram · novità e supporto",coffee_t:"Offrimi un caffè",coffee_s:"Sostieni lo sviluppo",lang_title:"Lingua",auto:"Aggiornamento automatico",fp_t:"Fingerprint",fp_s:"Aggiornamento orario da Pixel Canary",kb_t:"Keybox",kb_s:"Controllo orario, scrive solo se più recente",status:"Stato keybox",ind_t:"Indicatore",ind_s:"Mostra prefisso di stato",rs_t:"Blocca spoof ROM",rs_s:"Disattiva PixelProps / pihooks",int_t:"Intervallo",donate:"Dona",ckbx:"Keybox personale",ck_t:"Keybox personale",ck_s:"Usa la tua keybox, download automatico disattivato",ck_pick:"Scegli file keybox",ck_none:"Nessun file selezionato",ck_have:"keybox.xml",ck_bad:"Keybox non valida",ck_sel:"Keybox selezionata:",fm_new:"Più recenti",fm_old:"Più vecchi",fm_empty:"Cartella vuota",fm_cancel:"Annulla",pak:"App bersaglio",pak_t:"App bersaglio",pak_s:"Scegli app, modo e keybox",pak_search:"Cerca app",pak_default:"Keybox predefinita",pak_import:"Importa file keybox…",pak_mode:"Modo",pak_auto:"Auto",pak_auto_s:"Lascia decidere ad DoctorStrong",pak_gen:"Genera",pak_gen_s:"Genera l'intera catena di certificati (!)",pak_hack:"Hack",pak_hack_s:"Modifica il certificato foglia (?)",pak_keybox:"Keybox",pak_apply:"Applica",pak_ok:"OK",logs:"Raccogli log",logs_run:"Raccolta…",logs_done:"Salvato:",logs_fail:"Non riuscito, esegui da shell root",logs_slow:"Ancora in corso, controlla /sdcard",tab_main:"Configurazione",tab_adv:"Avanzate",adv:"Avanzate",spoofvars:"Variabili di spoof",pak_menu:"Menu",pak_selall:"Seleziona tutto",pak_unnec:"Deseleziona le superflue",pak_add_dlg:"Aggiungi pacchetto",pak_add_ph2:"nome.pacchetto",pak_selall_done:"Tutte le app selezionate",pak_unnec_done:"App superflue deselezionate",adv_note:"Sono per casi particolari. Lasciale ai valori predefiniti finché un'app non richiede altro, sono i predefiniti a passare STRONG.",theme:"Tema",th_sys:"Sistema",th_light:"Chiaro",th_dark:"Scuro",ind_fetch:"Recupero stato…",ind_ok:"Indicatore di stato ripristinato",ind_fail:"Stato non recuperato, nessuna connessione? Il controllo orario lo rimette",spf_t:"Falsifica le props di sistema",spf_s:"Disattiva se un'app bancaria o wallet non funziona",imp_t:"Importa fingerprint",imp_s:"Carica un file pif.json o pif.prop",hrm_t:"Nascondi identità ROM",hrm_s:"Nasconde anche versione ROM e ricarica rapida",spp_t:"Falsifica la patch di sicurezza",spp_s:"Tiene la data della patch di sistema uguale a quella attestata, disattivata mostra quella reale dopo un riavvio",applied:"Applicato, riavvio di Play Integrity",imp_run:"Importazione…",imp_ok:"Fingerprint importato",imp_bad:"Importazione non riuscita",imp_none:"Non è un file pif.json / pif.prop",pak_add:"Aggiungi pacchetto",pak_add_ph:"com.example.app",pak_add_bad:"Inserisci un nome pacchetto valido",rst:"Ripristino",rst_t:"Ripristina predefiniti",rst_s:"Annulla tutte le impostazioni qui e riesegui Action",rst_dlg:"Ripristinare i predefiniti?",rst_body:"Tutti gli interruttori, le variabili spoof, l'intervallo di controllo e i pacchetti personalizzati tornano ai valori di installazione e il fingerprint scaricato sostituisce quello importato. La keybox e le assegnazioni per app restano. Poi Action viene rieseguito.",rst_ok:"Ripristina",rst_done:"Predefiniti ripristinati, Action in esecuzione",rst_fail:"Ripristino fallito, esegui reset_defaults.sh da una shell root"},
     id:{t_kb_deleted:"Keybox dihapus",fm_s_name:"Nama",fm_s_date:"Tanggal",fm_s_size:"Ukuran",fm_s_type:"Tipe",fm_all:"Semua file",u_min:"mnt",u_h:"jam",v_auto:"otomatis",spoofing:"Menyamar",kb_auto:"Cek otomatis",t_applied:"Diterapkan ✅",t_applying:"Menerapkan",t_back_kb:"Kembali ke keybox otomatis",t_back_fp:"Kembali ke fingerprint otomatis",t_applied_next:"Diterapkan saat penyegaran berikutnya",t_log_timeout:"Pengumpulan log kehabisan waktu",t_kb_imported:"Keybox diimpor:",t_kb_selected:"Keybox dipilih:",ck_selk:"Keybox terpilih",t_no_apps:"Tidak ada aplikasi",fm_sel_fp:"Pilih fingerprint",fm_sel_kb:"Pilih keybox",wv_run:"Jalankan",wv_running:"Berjalan…",wv_tap_again:"Ketuk lagi",wv_perm:"PERMANEN dan tidak bisa dibatalkan. Ketuk lagi untuk konfirmasi.",wv_installed:"Keybox L1 terpasang. Pasang ulang Netflix untuk menerapkan.",wv_failed:"Gagal, lihat log",wv_ok:"Keybox Widevine L1 terpasang",wv_fail_toast:"Perbaikan Widevine gagal",wv_unsup:"Tidak didukung di perangkat ini",wv_unsup2:"KmInstallKeybox tidak ada, perangkat ini tidak didukung",sec_auto:"Otomatis",sec_set:"Pengaturan",sec_comm:"Komunitas & dukungan",sec_fpsrc:"Sumber fingerprint",sec_media:"Media",sec_target:"Penargetan",wv_t:"Perbaikan Widevine L1",wv_s:"Hanya Qualcomm · ketuk untuk memulihkan L1",at_t:"Penargetan otomatis",at_s:"Tambahkan aplikasi yang baru dipasang ke daftar target secara otomatis",iv_title:"Interval pemeriksaan",iv_desc:"Seberapa sering DoctorStrong memeriksa ulang keybox dan fingerprint.",iv_min:"Menit",done:"Selesai",cfg_mode:"Mode atestasi",cfg_auto_s:"Biar keystore yang memutuskan",cfg_gen_s:"Bangun seluruh rantai sertifikat",cfg_hack_s:"Tambal hanya sertifikat leaf",cfg_default:"Bawaan",kbp_sel:"Pilih",add:"Tambah",pkg_desc:"Tambahkan paket yang tidak terdaftar lewat id aplikasinya.",fm_title:"Pilih berkas",beta_t:"Fingerprint beta",beta_s:"cubs · kodiak · verified STRONG",patch_fill:"Isi dari fingerprint",patch_desc:"Patch yang diatestasi mengikuti fingerprint. Timpa partisi hanya jika ada aplikasi yang memerlukannya.",spp_s2:"Samakan atestasi dengan fingerprint",tgt_s:"Aplikasi, mode, keybox & patch",logs_s:"Simpan paket diagnostik",comm_s1:"Kanal Telegram · keybox & pembaruan",comm_s2:"Telegram · berita & dukungan",coffee_t:"Traktir saya kopi",coffee_s:"Dukung pengembangan",lang_title:"Bahasa",auto:"Pembaruan otomatis",fp_t:"Fingerprint",fp_s:"Penyegaran tiap jam dari Pixel Canary",kb_t:"Keybox",kb_s:"Cek tiap jam, hanya tulis jika lebih baru",status:"Status keybox",ind_t:"Indikator",ind_s:"Tampilkan awalan status di deskripsi",rs_t:"Blokir spoof ROM",rs_s:"Nonaktifkan PixelProps / pihooks",int_t:"Interval",donate:"Donasi",ckbx:"Keybox sendiri",ck_t:"Keybox sendiri",ck_s:"Pakai keybox milikmu, unduh otomatis mati",ck_pick:"Pilih berkas keybox",ck_none:"Belum ada berkas dipilih",ck_have:"keybox.xml",ck_bad:"Bukan keybox yang valid",ck_sel:"Keybox terpilih:",fm_new:"Terbaru",fm_old:"Terlama",fm_empty:"Folder kosong",fm_cancel:"Batal",pak:"Aplikasi target",pak_t:"Aplikasi target",pak_s:"Pilih aplikasi, mode & keybox",pak_search:"Cari aplikasi",pak_default:"Keybox bawaan",pak_import:"Impor berkas keybox…",pak_mode:"Mode",pak_auto:"Otomatis",pak_auto_s:"Biar DoctorStrong yang memutuskan",pak_gen:"Generate",pak_gen_s:"Bangun seluruh rantai sertifikat (!)",pak_hack:"Hack",pak_hack_s:"Ubah sertifikat leaf (?)",pak_keybox:"Keybox",pak_apply:"Terapkan",pak_ok:"OK",logs:"Kumpulkan log",logs_run:"Mengumpulkan…",logs_done:"Disimpan:",logs_fail:"Gagal, jalankan lewat root shell",logs_slow:"Masih berjalan, cek /sdcard",tab_main:"Konfigurasi",tab_adv:"Lanjutan",adv:"Lanjutan",spoofvars:"Variabel spoof",pak_menu:"Menu",pak_selall:"Pilih semua",pak_unnec:"Hapus yang tak perlu",pak_add_dlg:"Tambah paket",pak_add_ph2:"nama.paket",pak_selall_done:"Semua aplikasi dipilih",pak_unnec_done:"Aplikasi yang tak perlu dilepas",adv_note:"Ini untuk kasus khusus. Biarkan bawaannya kecuali ada aplikasi yang butuh, nilai bawaan itulah yang lolos STRONG.",theme:"Tema",th_sys:"Sistem",th_light:"Terang",th_dark:"Gelap",ind_fetch:"Mengambil status…",ind_ok:"Indikator status dipulihkan",ind_fail:"Status gagal diambil, tidak ada koneksi? Pemeriksaan tiap jam akan mengembalikannya",spf_t:"Spoof props sistem",spf_s:"Matikan jika aplikasi dompet/bank gagal",imp_t:"Impor fingerprint",imp_s:"Muat berkas pif.json atau pif.prop",hrm_t:"Sembunyikan identitas ROM",hrm_s:"Menyembunyikan juga versi ROM dan sakelar pengisian cepat",spp_t:"Spoof patch keamanan",spp_s:"Menjaga tanggal patch sistem sama dengan yang diatestasi, jika mati, tanggal asli kembali setelah reboot",applied:"Diterapkan, memulai ulang Play Integrity",imp_run:"Mengimpor…",imp_ok:"Fingerprint diimpor",imp_bad:"Impor gagal",imp_none:"Bukan berkas pif.json / pif.prop",pak_add:"Tambah paket",pak_add_ph:"com.example.app",pak_add_bad:"Masukkan nama paket yang valid",rst:"Reset",rst_t:"Kembalikan ke bawaan",rst_s:"Batalkan semua pengaturan di sini dan jalankan Action lagi",rst_dlg:"Kembalikan ke bawaan?",rst_body:"Semua sakelar, variabel spoof, interval pemeriksaan dan paket kustom kembali ke nilai bawaan instalasi, dan fingerprint yang diunduh menggantikan yang diimpor. Keybox dan penetapan keybox per aplikasi tetap dipertahankan. Setelah itu Action dijalankan lagi.",rst_ok:"Reset",rst_done:"Bawaan dipulihkan, Action berjalan",rst_fail:"Reset gagal, jalankan reset_defaults.sh lewat shell root"},
     vi:{t_kb_deleted:"Đã xóa keybox",fm_s_name:"Tên",fm_s_date:"Ngày",fm_s_size:"Kích thước",fm_s_type:"Loại",fm_all:"Tất cả tệp",u_min:"phút",u_h:"giờ",v_auto:"tự động",spoofing:"Giả lập",kb_auto:"Tự kiểm tra",t_applied:"Đã áp dụng ✅",t_applying:"Đang áp dụng",t_back_kb:"Trở lại keybox tự động",t_back_fp:"Trở lại fingerprint tự động",t_applied_next:"Áp dụng ở lần làm mới sau",t_log_timeout:"Thu thập nhật ký đã hết thời gian",t_kb_imported:"Đã nhập keybox:",t_kb_selected:"Đã chọn keybox:",ck_selk:"Keybox đã chọn",t_no_apps:"Không có ứng dụng",fm_sel_fp:"Chọn fingerprint",fm_sel_kb:"Chọn keybox",wv_run:"Chạy",wv_running:"Đang chạy…",wv_tap_again:"Chạm lần nữa",wv_perm:"VĨNH VIỄN và không thể hoàn tác. Chạm lần nữa để xác nhận.",wv_installed:"Đã cài keybox L1. Cài lại Netflix để áp dụng.",wv_failed:"Thất bại, xem nhật ký",wv_ok:"Đã cài keybox Widevine L1",wv_fail_toast:"Sửa Widevine thất bại",wv_unsup:"Không hỗ trợ trên thiết bị này",wv_unsup2:"Không có KmInstallKeybox, thiết bị này không được hỗ trợ",sec_auto:"Tự động",sec_set:"Cài đặt",sec_comm:"Cộng đồng & hỗ trợ",sec_fpsrc:"Nguồn fingerprint",sec_media:"Phương tiện",sec_target:"Nhắm mục tiêu",wv_t:"Sửa Widevine L1",wv_s:"Chỉ Qualcomm · chạm để khôi phục L1",at_t:"Tự động nhắm mục tiêu",at_s:"Tự động thêm ứng dụng mới cài vào danh sách mục tiêu",iv_title:"Khoảng kiểm tra",iv_desc:"Tần suất DoctorStrong kiểm tra lại keybox và fingerprint.",iv_min:"Phút",done:"Xong",cfg_mode:"Chế độ chứng thực",cfg_auto_s:"Để keystore quyết định",cfg_gen_s:"Dựng toàn bộ chuỗi chứng chỉ",cfg_hack_s:"Chỉ vá chứng chỉ lá",cfg_default:"Mặc định",kbp_sel:"Chọn",add:"Thêm",pkg_desc:"Thêm gói không có trong danh sách bằng app id của nó.",fm_title:"Chọn tệp",beta_t:"Fingerprint beta",beta_s:"cubs · kodiak · verified STRONG",patch_fill:"Điền từ fingerprint",patch_desc:"Bản vá được chứng thực theo fingerprint. Chỉ ghi đè một phân vùng khi ứng dụng cần.",spp_s2:"Khớp chứng thực với fingerprint",tgt_s:"Ứng dụng, chế độ, keybox & bản vá",logs_s:"Lưu gói chẩn đoán",comm_s1:"Kênh Telegram · keybox & cập nhật",comm_s2:"Telegram · tin tức & hỗ trợ",coffee_t:"Mời tôi một ly cà phê",coffee_s:"Hỗ trợ phát triển",lang_title:"Ngôn ngữ",auto:"Tự cập nhật",fp_t:"Fingerprint",fp_s:"Làm mới mỗi giờ từ Pixel Canary",kb_t:"Keybox",kb_s:"Kiểm tra mỗi giờ, chỉ ghi khi mới hơn",status:"Trạng thái keybox",ind_t:"Chỉ báo",ind_s:"Hiện tiền tố trạng thái trong mô tả",rs_t:"Chặn giả mạo ROM",rs_s:"Vô hiệu hóa PixelProps / pihooks",int_t:"Khoảng kiểm tra",donate:"Quyên góp",ckbx:"Keybox riêng",ck_t:"Keybox riêng",ck_s:"Dùng keybox của bạn, tắt tải tự động",ck_pick:"Chọn tệp keybox",ck_none:"Chưa chọn tệp",ck_have:"keybox.xml",ck_bad:"Không phải keybox hợp lệ",ck_sel:"Keybox đã chọn:",fm_new:"Mới nhất",fm_old:"Cũ nhất",fm_empty:"Thư mục trống",fm_cancel:"Hủy",pak:"Ứng dụng mục tiêu",pak_t:"Ứng dụng mục tiêu",pak_s:"Chọn ứng dụng, chế độ & keybox",pak_search:"Tìm ứng dụng",pak_default:"Keybox mặc định",pak_import:"Nhập tệp keybox…",pak_mode:"Chế độ",pak_auto:"Tự động",pak_auto_s:"Để DoctorStrong quyết định",pak_gen:"Tạo mới",pak_gen_s:"Tạo toàn bộ chuỗi chứng chỉ (!)",pak_hack:"Hack",pak_hack_s:"Sửa chứng chỉ lá (?)",pak_keybox:"Keybox",pak_apply:"Áp dụng",pak_ok:"OK",logs:"Thu thập nhật ký",logs_run:"Đang thu thập…",logs_done:"Đã lưu:",logs_fail:"Thất bại, chạy qua root shell",logs_slow:"Vẫn đang chạy, kiểm tra /sdcard",tab_main:"Cấu hình",tab_adv:"Nâng cao",adv:"Nâng cao",spoofvars:"Biến spoof",pak_menu:"Menu",pak_selall:"Chọn tất cả",pak_unnec:"Bỏ chọn ứng dụng không cần",pak_add_dlg:"Thêm gói",pak_add_ph2:"ten.goi",pak_selall_done:"Đã chọn tất cả ứng dụng",pak_unnec_done:"Đã bỏ chọn ứng dụng không cần",adv_note:"Dành cho trường hợp đặc biệt. Cứ để mặc định trừ khi một ứng dụng cần khác, chính mặc định mới đạt STRONG.",theme:"Giao diện",th_sys:"Hệ thống",th_light:"Sáng",th_dark:"Tối",ind_fetch:"Đang lấy trạng thái…",ind_ok:"Đã khôi phục chỉ báo trạng thái",ind_fail:"Không lấy được trạng thái, mất mạng? Lần kiểm tra mỗi giờ sẽ thêm lại",spf_t:"Giả mạo props hệ thống",spf_s:"Tắt nếu ứng dụng ví/ngân hàng lỗi",imp_t:"Nhập fingerprint",imp_s:"Tải tệp pif.json hoặc pif.prop",hrm_t:"Ẩn danh tính ROM",hrm_s:"Ẩn cả phiên bản ROM và công tắc sạc nhanh",spp_t:"Giả mạo bản vá bảo mật",spp_s:"Giữ ngày bản vá hệ thống bằng ngày được chứng thực, tắt thì ngày thật trở lại sau khi khởi động lại",applied:"Đã áp dụng, khởi động lại Play Integrity",imp_run:"Đang nhập…",imp_ok:"Đã nhập fingerprint",imp_bad:"Nhập thất bại",imp_none:"Không phải tệp pif.json / pif.prop",pak_add:"Thêm gói",pak_add_ph:"com.example.app",pak_add_bad:"Nhập tên gói hợp lệ",rst:"Đặt lại",rst_t:"Khôi phục mặc định",rst_s:"Hoàn tác mọi cài đặt ở đây và chạy lại Action",rst_dlg:"Khôi phục mặc định?",rst_body:"Mọi công tắc, biến spoof, khoảng kiểm tra và gói tùy chỉnh trở về giá trị cài đặt ban đầu, fingerprint tải về thay cho bản đã nhập. Keybox và gán keybox theo ứng dụng được giữ lại. Sau đó Action chạy lại.",rst_ok:"Đặt lại",rst_done:"Đã khôi phục mặc định, Action đang chạy",rst_fail:"Đặt lại thất bại, chạy reset_defaults.sh bằng shell root"},
     ar:{t_kb_deleted:"تم حذف الـ keybox",fm_s_name:"الاسم",fm_s_date:"التاريخ",fm_s_size:"الحجم",fm_s_type:"النوع",fm_all:"كل الملفات",u_min:"د",u_h:"س",v_auto:"تلقائي",spoofing:"انتحال",kb_auto:"فحص تلقائي",t_applied:"تم التطبيق ✅",t_applying:"جارٍ التطبيق",t_back_kb:"العودة إلى keybox التلقائي",t_back_fp:"العودة إلى fingerprint التلقائي",t_applied_next:"يُطبَّق عند التحديث التالي",t_log_timeout:"انتهت مهلة جمع السجلات",t_kb_imported:"تم استيراد keybox:",t_kb_selected:"تم اختيار keybox:",ck_selk:"الـ keybox المختار",t_no_apps:"لا توجد تطبيقات",fm_sel_fp:"اختر fingerprint",fm_sel_kb:"اختر keybox",wv_run:"تشغيل",wv_running:"يعمل…",wv_tap_again:"اضغط مجددًا",wv_perm:"دائم ولا يمكن التراجع عنه. اضغط مجددًا للتأكيد.",wv_installed:"تم تثبيت keybox L1. أعد تثبيت Netflix للتطبيق.",wv_failed:"فشل، راجع السجلات",wv_ok:"تم تثبيت keybox لـ Widevine L1",wv_fail_toast:"فشل إصلاح Widevine",wv_unsup:"غير مدعوم على هذا الجهاز",wv_unsup2:"KmInstallKeybox غير موجود، هذا الجهاز غير مدعوم",sec_auto:"تلقائي",sec_set:"الإعدادات",sec_comm:"المجتمع والدعم",sec_fpsrc:"مصدر fingerprint",sec_media:"الوسائط",sec_target:"الاستهداف",wv_t:"إصلاح Widevine L1",wv_s:"Qualcomm فقط · اضغط لاستعادة L1",at_t:"استهداف تلقائي",at_s:"إضافة التطبيقات المثبّتة حديثًا إلى قائمة الأهداف تلقائيًا",iv_title:"فترة الفحص",iv_desc:"كم مرة يعيد DoctorStrong فحص keybox وfingerprint.",iv_min:"دقائق",done:"تم",cfg_mode:"وضع الإثبات",cfg_auto_s:"دع المخزن (keystore) يقرر",cfg_gen_s:"بناء سلسلة الشهادات كاملة",cfg_hack_s:"ترقيع الشهادة الطرفية فقط",cfg_default:"الافتراضي",kbp_sel:"اختيار",add:"إضافة",pkg_desc:"أضف حزمة غير مدرجة عبر معرّف تطبيقها.",fm_title:"اختر ملفًا",beta_t:"fingerprint التجريبية",beta_s:"cubs · kodiak · verified STRONG",patch_fill:"املأ من fingerprint",patch_desc:"الترقيع المُصدَّق يتبع fingerprint. تجاوز قسمًا فقط إذا احتاج تطبيق ذلك.",spp_s2:"طابق الإثبات مع fingerprint",tgt_s:"التطبيقات والوضع وkeybox والترقيع",logs_s:"احفظ حزمة تشخيص",comm_s1:"قناة Telegram · keyboxes وتحديثات",comm_s2:"Telegram · أخبار ودعم",coffee_t:"اشترِ لي قهوة",coffee_s:"ادعم التطوير",lang_title:"اللغة",auto:"تحديث تلقائي",fp_t:"البصمة",fp_s:"تحديث كل ساعة من Pixel Canary",kb_t:"Keybox",kb_s:"فحص كل ساعة، يكتب فقط إذا كان أحدث",status:"حالة keybox",ind_t:"مؤشر الحالة",ind_s:"عرض بادئة الحالة في الوصف",rs_t:"حظر انتحال ROM",rs_s:"تعطيل PixelProps / pihooks",int_t:"التحقق كل",donate:"تبرع",ckbx:"keybox خاص",ck_t:"keybox خاص",ck_s:"استخدم keybox الخاص بك, التنزيل التلقائي متوقف",ck_pick:"اختر ملف keybox",ck_none:"لم يتم اختيار ملف",ck_have:"keybox.xml",ck_bad:"ليس keybox صالحًا",ck_sel:"الـ keybox المختار:",fm_new:"الأحدث",fm_old:"الأقدم",fm_empty:"مجلد فارغ",fm_cancel:"إلغاء",pak:"التطبيقات المستهدفة",pak_t:"التطبيقات المستهدفة",pak_s:"اختر التطبيقات والوضع وkeybox",pak_search:"ابحث عن تطبيق",pak_default:"keybox الافتراضي",pak_import:"استيراد ملف keybox…",pak_mode:"الوضع",pak_auto:"تلقائي",pak_auto_s:"دع DoctorStrong يقرر",pak_gen:"توليد",pak_gen_s:"توليد سلسلة الشهادات كاملة (!)",pak_hack:"Hack",pak_hack_s:"تعديل الشهادة الطرفية (?)",pak_keybox:"Keybox",pak_apply:"تطبيق",pak_ok:"موافق",logs:"جمع السجلات",logs_run:"يجري الجمع…",logs_done:"تم الحفظ:",logs_fail:"فشل, شغّله عبر صدفة الجذر",logs_slow:"لا يزال يعمل, راجع /sdcard",tab_main:"الإعدادات",tab_adv:"متقدم",adv:"متقدم",spoofvars:"متغيرات spoof",pak_menu:"القائمة",pak_selall:"تحديد الكل",pak_unnec:"إلغاء غير الضروري",pak_add_dlg:"إضافة حزمة",pak_add_ph2:"اسم.الحزمة",pak_selall_done:"تم تحديد كل التطبيقات",pak_unnec_done:"تم إلغاء التطبيقات غير الضرورية",adv_note:"هذه لحالات خاصة. اتركها على الوضع الافتراضي ما لم يحتج تطبيق غير ذلك, الإعدادات الافتراضية هي التي تجتاز STRONG.",theme:"المظهر",th_sys:"النظام",th_light:"فاتح",th_dark:"داكن",ind_fetch:"جارٍ جلب الحالة…",ind_ok:"تمت استعادة مؤشر الحالة",ind_fail:"تعذر جلب الحالة, لا يوجد اتصال؟ الفحص كل ساعة سيعيدها",spf_t:"انتحال خصائص النظام",spf_s:"أوقفه إذا فشل تطبيق محفظة أو بنك",imp_t:"استيراد fingerprint",imp_s:"حمّل ملف pif.json أو pif.prop",hrm_t:"إخفاء هوية الروم",hrm_s:"يخفي أيضًا إصدار الروم ومفتاح الشحن السريع",spp_t:"انتحال ترقيع الأمان",spp_s:"يبقي تاريخ ترقيع النظام مطابقًا للمُصدَّق, عند الإيقاف يعود التاريخ الحقيقي بعد إعادة التشغيل",applied:"تم التطبيق, إعادة تشغيل Play Integrity",imp_run:"جارٍ الاستيراد…",imp_ok:"تم استيراد fingerprint",imp_bad:"فشل الاستيراد",imp_none:"ليس ملف pif.json / pif.prop",pak_add:"إضافة حزمة",pak_add_ph:"com.example.app",pak_add_bad:"أدخل اسم حزمة صالحًا",rst:"إعادة تعيين",rst_t:"استعادة الإعدادات الافتراضية",rst_s:"التراجع عن كل الإعدادات هنا وإعادة تشغيل Action",rst_dlg:"استعادة الإعدادات الافتراضية؟",rst_body:"تعود كل المفاتيح ومتغيرات spoof وفترة الفحص والحزم المخصصة إلى قيم التثبيت الأولى، ويحل fingerprint المُنزَّل محل المستورد. يُحتفظ بـ keybox وتعيينات keybox لكل تطبيق. ثم يعمل Action مجددًا.",rst_ok:"إعادة تعيين",rst_done:"تمت الاستعادة, Action يعمل",rst_fail:"فشلت الاستعادة, شغّل reset_defaults.sh من صدفة root"},

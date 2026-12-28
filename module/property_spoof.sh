@@ -6,7 +6,7 @@
 #
 #   spoof_system_properties
 #       Spoof system build/boot/debug properties (verified boot, build tags/type/
-#       fingerprint, vbmeta, adb/init markers). Does not touch security patches.
+#       fingerprint, vbmeta). Does not touch security patches.
 #   spoof_os_security_patch_level_property
 #       Spoof the system patch: ro.build.version.security_patch and the system
 #       line of security_patch.txt. Auto uses YYYY-MM-01 of the fingerprint month;
@@ -88,7 +88,6 @@ _ps_system_properties() {
     _ps_exists_set ro.secure 1
     _ps_exists_set ro.debuggable 0
     _ps_exists_set ro.adb.secure 1
-    _ps_exists_set persist.sys.usb.config mtp
     _ps_exists_set ro.boot.verifiedbootstate green
     _ps_exists_set ro.boot.flash.locked 1
     _ps_exists_set ro.boot.veritymode enforcing
@@ -107,8 +106,6 @@ _ps_system_properties() {
     _ps_exists_set vendor.boot.verifiedbootstate green
     _ps_exists_set ro.vendor.boot.warranty_bit 0
     _ps_exists_set ro.vendor.warranty_bit 0
-    _ps_exists_set init.svc.adbd stopped
-    _ps_exists_set init.svc_debug_pid.adbd ""
 
     # Fingerprint scrub (same replacement order).
     _ps_fp=$(resetprop ro.build.fingerprint 2>/dev/null)
@@ -153,8 +150,6 @@ _ps_system_properties() {
     _ps_delete vendor.boot.verifyerrorpart
     _ps_delete vendor.boot.verifiedbooterror
     _ps_delete crashrecovery.rescue_boot_count
-    _ps_delete service.adb.root
-    _ps_delete service.adb.tcp.port
 
     # Android 16+: sys.oem_unlock_allowed is a tell when present.
     _ps_sdk=$(resetprop ro.build.version.sdk 2>/dev/null | tr -cd '0-9')

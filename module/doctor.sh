@@ -192,7 +192,28 @@ _kb_validate() {
         _kverr="bad xml"
     fi
     if [ -z "$_kverr" ]; then
-        tr '<>' '\n\n' < "$_kvf" 2>/dev/null | awk -v d="$_kvd" '
+        awk '
+            BEGIN { incomment = 0 }
+            {
+                line = $0
+                out = ""
+                while (length(line) > 0) {
+                    if (incomment) {
+                        p = index(line, "-->")
+                        if (!p) { line = ""; break }
+                        line = substr(line, p + 3)
+                        incomment = 0
+                    } else {
+                        p = index(line, "<!--")
+                        if (!p) { out = out line; line = ""; break }
+                        out = out substr(line, 1, p - 1)
+                        line = substr(line, p + 4)
+                        incomment = 1
+                    }
+                }
+                if (out != "") print out
+            }
+        ' "$_kvf" 2>/dev/null | tr '<>' '\n\n' | awk -v d="$_kvd" '
             BEGIN {
                 meta = d "/meta"
                 parent["AndroidAttestation"] = ""
@@ -574,12 +595,14 @@ _kb_validate() {
 }
 
 _kb_state() {
-    KB_FILE="$CONFIG_DIR/keybox.xml"
+    KB_FILE="${1:-$CONFIG_DIR/keybox.xml}"
     KB_PRESENT=0; KB_SIZE=0; KB_AGE=""; KB_APPROVED=unknown; KB_EXPIRES=unknown; KB_EXPIRES_EPOCH=""; KB_EXPIRES_AT=""; KB_SERIAL=""; KB_REVOKED=0
-    KB_VALID=unknown; KB_INVALID=0; KB_INVALID_REASON=""
+    KB_VALID=unknown; KB_INVALID=0; KB_INVALID_REASON=""; KB_DEVICE_ID=""; KB_ALGO=""
     [ -s "$KB_FILE" ] || return 0
     KB_PRESENT=1
     KB_SIZE=$(wc -c < "$KB_FILE" 2>/dev/null | tr -d ' ')
+    KB_DEVICE_ID=$(grep -aoE 'DeviceID="[^"]*"' "$KB_FILE" 2>/dev/null | head -1 | sed 's/^DeviceID="//; s/"$//' | tr -d '\r\n')
+    KB_ALGO=$(grep -aoE 'algorithm="[^"]*"' "$KB_FILE" 2>/dev/null | head -1 | sed 's/^algorithm="//; s/"$//' | tr -d '\r\n')
     _mt=$(stat -c %Y "$KB_FILE" 2>/dev/null); _now=$(date +%s 2>/dev/null)
     case "$_mt" in ''|*[!0-9]*) ;; *) case "$_now" in ''|*[!0-9]*) ;; *)
         KB_AGE=$(( (_now - _mt) / 86400 )); [ "$KB_AGE" -lt 0 ] && KB_AGE=0 ;; esac ;; esac
@@ -882,6 +905,42 @@ status() {
     unset _pf _model _device _patch _fp _patch_ok _kbname _zyg _tee _tgt _conf _overall _level _expired
 }
 
+kb_inspect() {
+    _ki_file="$1"
+    if [ -z "$_ki_file" ] || [ ! -s "$_ki_file" ]; then
+        kv kb_inspect_error missing
+        unset _ki_file
+        return 1
+    fi
+    _kb_state "$_ki_file"
+    _ki_expired=0
+    if [ -n "$KB_EXPIRES_EPOCH" ]; then
+        _ki_now=$(date +%s 2>/dev/null)
+        case "$_ki_now" in ''|*[!0-9]*) ;; *) [ "$KB_EXPIRES_EPOCH" -le "$_ki_now" ] && _ki_expired=1 ;; esac
+        unset _ki_now
+    else
+        case "$KB_EXPIRES" in ????-??-??)
+            _ki_today=$(date '+%Y-%m-%d' 2>/dev/null)
+            [ "$(printf '%s\n%s\n' "$KB_EXPIRES" "$_ki_today" | LC_ALL=C sort | head -n1)" = "$KB_EXPIRES" ] && _ki_expired=1
+            unset _ki_today ;; esac
+    fi
+    kv kb_valid "$KB_VALID"
+    kv kb_invalid "$KB_INVALID"
+    kv kb_invalid_reason "$KB_INVALID_REASON"
+    kv kb_approved "$KB_APPROVED"
+    kv kb_expires "$KB_EXPIRES"
+    kv kb_expires_at "$KB_EXPIRES_AT"
+    kv kb_expires_epoch "$KB_EXPIRES_EPOCH"
+    kv kb_expired "$_ki_expired"
+    kv kb_revoked "$KB_REVOKED"
+    kv kb_device_id "$KB_DEVICE_ID"
+    kv kb_algo "$KB_ALGO"
+    kv kb_serial "$KB_SERIAL"
+    kv kb_size "$KB_SIZE"
+    unset _ki_file _ki_expired
+    return 0
+}
+
 _nq() { printf '"%s"' "$(printf '%s' "$1" | sed 's/["\\$`]/\\&/g')"; }
 _notify() {   # $1 title, $2 body — gated by status_notify (off = silent)
     as_on status_notify 2>/dev/null || return 0
@@ -980,8 +1039,9 @@ logs() {
 }
 
 case "${1:-status}" in
-    status) status ;;
-    fix)    fix ;;
-    logs)   logs "$2" ;;
-    *) echo "usage: doctor.sh status|fix|logs [name]"; exit 1 ;;
+    status)  status ;;
+    fix)     fix ;;
+    logs)    logs "$2" ;;
+    inspect) kb_inspect "$2" ;;
+    *) echo "usage: doctor.sh status|fix|logs [name]|inspect <file>"; exit 1 ;;
 esac

@@ -458,6 +458,61 @@ section[hidden]{display:none}
 .accdot:active{transform:scale(.9)}
 #kbRepoOverlay{position:fixed;inset:0;z-index:80;background:var(--bg);display:none;flex-direction:column}
 #kbRepoOverlay iframe{flex:1;width:100%;min-height:0;border:0}
+#kbHubOverlay{position:fixed;inset:0;z-index:84;background:var(--bg);display:none;flex-direction:column}
+#kbHubCommOverlay{position:fixed;inset:0;z-index:86;background:var(--bg);display:none;flex-direction:column}
+.kbHubCommBtn{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:var(--bg);border:1.5px solid var(--line);border-radius:16px;padding:10px 12px;cursor:pointer;color:var(--ink);font:inherit}
+.kbHubCommBtn:active{transform:translateY(1px)}
+.kbHubCommBtn .txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.kbHubCommBtn .txt b{font-size:12.5px;font-weight:800}
+.kbHubCommBtn .txt small{font-size:10.5px;font-weight:600;color:var(--sub);line-height:1.35}
+.kbHubCommBtn .arr{font-size:20px;font-weight:800;color:var(--sub);line-height:1}
+.kbHubCommNote{font-size:11px;font-weight:600;color:var(--sub);line-height:1.45;margin:0 2px 2px}
+.kbSrcCard[data-kbcomm] .kbSrcFoot{gap:8px;flex-wrap:wrap}
+#kbSrcOverlay{position:fixed;inset:0;z-index:85;background:var(--bg);display:none;flex-direction:column}
+.kbSrcWrap{width:100%;max-width:560px;margin:0 auto;height:100%;display:flex;flex-direction:column;padding-left:max(0px,env(safe-area-inset-left,0px));padding-right:max(0px,env(safe-area-inset-right,0px))}
+.kbSrcBar{display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top,0px)) 14px 10px;border-bottom:1.5px solid var(--line);flex-shrink:0}
+.kbSrcTitle{flex:1;min-width:0}
+.kbSrcTitle .t{font-size:20px;font-weight:800;letter-spacing:-.03em;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kbSrcTitle .s{font-size:11px;font-weight:600;color:var(--sub);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kbSrcBody{flex:1;min-height:0;overflow-y:auto;padding:14px 14px calc(24px + env(safe-area-inset-bottom,0px))}
+.kbSrcGrid{display:flex;flex-direction:column;gap:12px}
+.kbSrcCard{background:var(--card);border:2px solid var(--card-bd);border-radius:24px;box-shadow:0 4px 0 var(--card-sh);padding:14px}
+.kbSrcTop{display:flex;align-items:flex-start;gap:10px}
+.kbSrcName{flex:1;min-width:0;font-size:15px;font-weight:800;line-height:1.25;color:var(--ink);word-break:break-word}
+.kbSrcUrl{margin-top:3px;font-size:10.5px;font-weight:600;color:var(--sub);word-break:break-all}
+.kbSrcRows{margin-top:11px;border-top:1.5px solid var(--line);display:flex;flex-direction:column}
+.kbSrcRow{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1.5px solid var(--line);font-size:11px}
+.kbSrcRow:last-child{border-bottom:0}
+.kbSrcRow span{color:var(--sub);font-weight:700;flex-shrink:0}
+.kbSrcRow b{color:var(--ink);font-weight:700;text-align:right;word-break:break-word;min-width:0}
+.kbSrcFoot{display:flex;justify-content:flex-end;margin-top:10px}
+.kbSrcFoot:empty{display:none}
+.kbSrcEmpty{padding:8px 0}
+.kbHubWrap{display:flex;flex-direction:column;gap:12px}
+.kbHubOverview{padding:16px;display:flex;flex-direction:column;gap:12px}
+.kbHubHead{display:flex;align-items:flex-start;gap:10px}
+.kbHubHeadTxt{flex:1;min-width:0}
+.kbHubKicker{font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--sub)}
+.kbHubStatus{font-size:14px;font-weight:800;color:var(--ink);margin-top:2px;line-height:1.25}
+.kbHubMetrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;border-top:1.5px solid var(--line);padding-top:12px}
+.kbHubMetric{background:var(--bg);border:1.5px solid var(--line);border-radius:16px;padding:9px 10px;min-width:0}
+.kbHubMetric b{display:block;font-size:22px;font-weight:900;letter-spacing:-.04em;line-height:1.1;color:var(--ink)}
+.kbHubMetric span{display:block;font-size:10px;font-weight:700;color:var(--sub);margin-top:2px}
+.kbHubMeta{font-size:10.5px;font-weight:600;color:var(--sub);line-height:1.5}
+.kbHubToolsRow{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.kbHubDlGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.kbHubDlTile{border:1.5px solid var(--card-bd);border-radius:16px;background:var(--card);box-shadow:0 2px 0 var(--card-sh);padding:10px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.kbHubDlTile .h{font-size:12px;font-weight:800;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kbHubDlTile .s{font-size:10px;font-weight:700;color:var(--sub);min-height:26px;line-height:1.3}
+.kbHubDlTile .pill{width:100%;justify-content:center;padding:7px 8px;font-size:10.5px;text-align:center}
+.kbHubDlTile .pill[disabled]{opacity:.45;pointer-events:none;box-shadow:0 1px 0 var(--card-sh)}
+.kbHubTools{padding:12px;display:flex;flex-direction:column;gap:8px}
+.kbHubSearch{width:100%;text-align:left;margin:0}
+.kbHubFilters{display:flex;gap:6px;flex-wrap:wrap}
+.kbHubFilters .pill{padding:6px 11px;font-size:10.5px;border-radius:12px}
+.kbHubListMeta{font-size:10.5px;font-weight:700;color:var(--sub)}
+.kbHubEmpty .kbSrcFoot{justify-content:center}
+@media (max-width:360px){.kbHubDlGrid{grid-template-columns:1fr}}
 .fmsc{display:inline-flex;align-items:center;padding:6px 12px;border-radius:13px;border:1.5px solid var(--card-bd);background:var(--card);box-shadow:0 2px 0 var(--card-sh);font-size:11px;font-weight:800;color:var(--ink);cursor:pointer;white-space:nowrap;flex-shrink:0}
 .fmsc:active{transform:translateY(1px);box-shadow:0 1px 0 var(--card-sh)}
 
@@ -882,6 +937,39 @@ section[hidden]{display:none}
     <div id="kbRepoHost" style="flex:1;min-height:0;display:flex"></div>
   </div>
 
+  <div id="kbHubOverlay">
+    <div class="kbSrcWrap">
+      <div class="kbSrcBar">
+        <button class="ib" id="kbHubBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg></button>
+        <div class="kbSrcTitle"><div class="t" data-i="kbhub_t">Keybox Hub</div><div class="s" id="kbHubSub">keybox.hzzmonet.io.vn</div></div>
+        <button class="ib" id="kbHubRefresh" aria-label="Refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16"/><path d="M20 20v-4h-4"/></svg></button>
+      </div>
+      <div class="kbSrcBody" id="kbHubBody"></div>
+    </div>
+  </div>
+
+  <div id="kbHubCommOverlay">
+    <div class="kbSrcWrap">
+      <div class="kbSrcBar">
+        <button class="ib" id="kbHubCommBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg></button>
+        <div class="kbSrcTitle"><div class="t" data-i="kbhub_comm">Community sources</div><div class="s" id="kbHubCommSub"></div></div>
+        <button class="ib" id="kbHubCommRefresh" aria-label="Refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16"/><path d="M20 20v-4h-4"/></svg></button>
+      </div>
+      <div class="kbSrcBody" id="kbHubCommBody"></div>
+    </div>
+  </div>
+
+  <div id="kbSrcOverlay">
+    <div class="kbSrcWrap">
+      <div class="kbSrcBar">
+        <button class="ib" id="kbSrcBack" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg></button>
+        <div class="kbSrcTitle"><div class="t" data-i="kbsrc_t">Source keyboxes</div><div class="s" id="kbSrcSub">Keyboxes from custom sources</div></div>
+        <button class="ib" id="kbSrcRefresh" aria-label="Refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16"/><path d="M20 20v-4h-4"/></svg></button>
+      </div>
+      <div class="kbSrcBody" id="kbSrcBody"></div>
+    </div>
+  </div>
+
   <!-- Boot hash -->
   <div class="modal" id="bootHashModal" hidden>
     <div class="dialog">
@@ -952,9 +1040,9 @@ section[hidden]{display:none}
         <div id="kbEntForm" style="display:none;margin-top:10px">
           <input class="inp" id="kbEntName" style="width:100%;text-align:left;margin-bottom:8px" placeholder="Name" autocomplete="off">
           <input class="inp" id="kbEntUrl" style="width:100%;text-align:left;margin-bottom:8px" placeholder="https://…" autocomplete="off">
-          <div style="display:flex;gap:8px;align-items:center"><select id="kbEntFmt" class="inp" style="flex:1;text-align:left"><option value="plain">plain (direct .xml)</option><option value="xxd">xxd → base64 (.extra)</option></select><button class="pill" id="kbEntCancel" data-i="fm_cancel">Cancel</button><button class="pill solid" id="kbEntSave" data-i="done">Done</button></div>
+          <div style="display:flex;gap:8px;align-items:center"><select id="kbEntFmt" class="inp" style="flex:1;text-align:left"><option value="plain">Auto (XML or base64)</option><option value="xxd">xxd → base64 (.extra)</option></select><button class="pill" id="kbEntCancel" data-i="fm_cancel">Cancel</button><button class="pill solid" id="kbEntSave" data-i="done">Done</button></div>
         </div>
-        <div class="srow" style="justify-content:flex-end;gap:8px;border-top:0;padding-top:12px;flex-wrap:wrap"><button class="pill" id="kbEntAdd" data-i="kb_ent_add">Add source</button><button class="pill" id="kbEntExport" data-i="kb_ent_exp">Export</button><button class="pill" id="kbEntImport" data-i="kb_ent_imp">Import</button></div>
+        <div class="srow" style="justify-content:flex-end;gap:8px;border-top:0;padding-top:12px;flex-wrap:wrap"><button class="pill" id="kbEntAdd" data-i="kb_ent_add">Add source</button><button class="pill" id="kbEntSrc" data-i="kbsrc_t" style="display:none">Source keyboxes</button><button class="pill" id="kbEntExport" data-i="kb_ent_exp">Export</button><button class="pill" id="kbEntImport" data-i="kb_ent_imp">Import</button></div>
         <div class="srow" style="justify-content:flex-end;gap:10px;border-top:0;padding-top:16px"><button class="pill solid" id="kblibDone" data-i="done">Done</button></div>
       </div>
     </div>
@@ -1037,6 +1125,7 @@ section[hidden]{display:none}
       </div>
     </div>
   </div>
+
 
   <div class="toast" id="toast"></div>
 </div>
