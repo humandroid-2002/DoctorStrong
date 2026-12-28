@@ -48,8 +48,97 @@
   }
   function ksuBg(cmd){ return ksuExec("({ "+cmd+" ; } >/dev/null 2>&1 &) ; echo ok"); }
   function deferBg(cmd){ setTimeout(function(){ ksuBg(cmd); },0); }
+  // Run root jobs detached from the JS thread: ksu.exec() blocks for the whole
+  // shell command, so jobs write their result to files and a shared, infrequent
+  // poll collects them in batches with short bridge calls.
+  function bgBatchLaunch(prefix,specs){
+    var uniq=Date.now()+"_"+Math.floor(Math.random()*1e6), dir=AS+"/tmp", jobs={};
+    var parts=["mkdir -p "+shq(dir)+"; rm -f "+shq(dir+"/"+prefix)+"*;"];
+    specs.forEach(function(sp){
+      var f=dir+"/"+prefix+uniq+"_"+sp.id, tok="__ASDONE_"+sp.id+"_"+uniq+"_";
+      parts.push("( { "+sp.cmd+" ; } </dev/null >"+shq(f)+" 2>&1; printf '\\n"+tok+"%s__\\n' $? >>"+shq(f)+") >/dev/null 2>&1 &");
+      jobs[sp.id]={id:sp.id,file:f,tok:tok,result:null,done:false,waitP:null,resolve:null,due:0,step:600,maxTries:20,tries:0};
+    });
+    parts.push("echo __bg_ok__");
+    var b={uniq:uniq,ready:false,launched:false,polling:false,timer:null,jobs:jobs};
+    ksuExec(parts.join(" ")).then(function(r){
+      b.ready=true; b.launched=(r.errno===0&&(r.stdout||"").indexOf("__bg_ok__")>=0);
+      if(!b.launched){
+        Object.keys(jobs).forEach(function(id){ var j=jobs[id]; j.done=true; j.result={errno:-1,stdout:"",stderr:r.stderr||"launch failed"}; if(j.resolve) j.resolve(j.result); });
+        return;
+      }
+      bgSchedule(b);
+    },function(e){
+      b.ready=true; b.launched=false;
+      Object.keys(jobs).forEach(function(id){ var j=jobs[id]; j.done=true; j.result={errno:-1,stdout:"",stderr:String(e)}; if(j.resolve) j.resolve(j.result); });
+    });
+    b.wait=function(id,firstMs,stepMs,maxTries){
+      var j=jobs[id];
+      if(!j) return Promise.resolve({errno:-1,stdout:"",stderr:"no job"});
+      if(j.done) return Promise.resolve(j.result);
+      if(!j.waitP){
+        j.waitP=new Promise(function(resolve){ j.resolve=resolve; });
+        j.due=Date.now()+(firstMs||0); j.step=stepMs||600; j.maxTries=maxTries||20;
+      }
+      bgSchedule(b);
+      return j.waitP;
+    };
+    return b;
+  }
+  function bgSchedule(b){
+    if(!b.ready||b.polling) return;
+    if(b.timer){ clearTimeout(b.timer); b.timer=null; }
+    var now=Date.now(), next=Infinity;
+    Object.keys(b.jobs).forEach(function(id){ var j=b.jobs[id]; if(!j.done&&j.waitP&&j.due<next) next=j.due; });
+    if(!isFinite(next)) return;
+    b.timer=setTimeout(function(){ b.timer=null; bgPollBatch(b); },Math.max(0,next-now));
+  }
+  function bgPollBatch(b){
+    if(b.polling||!b.ready||!b.launched) return;
+    var now=Date.now(), ids=[], parts=[];
+    Object.keys(b.jobs).forEach(function(id){ var j=b.jobs[id];
+      if(!j.done&&j.waitP&&j.due<=now+5){
+        ids.push(j);
+        parts.push("printf '@@JB_"+j.id+"_"+b.uniq+"@@\\n'; cat "+shq(j.file)+" 2>/dev/null");
+      }
+    });
+    if(!ids.length){ bgSchedule(b); return; }
+    b.polling=true;
+    ksuExec(parts.join("; ")).then(function(r){
+      b.polling=false;
+      var o=r.stdout||"", secs={}, marks=[];
+      ids.forEach(function(j){ var mk="@@JB_"+j.id+"_"+b.uniq+"@@", idx=o.indexOf(mk); if(idx>=0) marks.push({j:j,start:idx+mk.length}); });
+      marks.sort(function(a,c){ return a.start-c.start; });
+      marks.forEach(function(m,i){ var st=m.start; if(o.charAt(st)==="\r") st++; if(o.charAt(st)==="\n") st++;
+        secs[m.j.id]=o.slice(st,(i+1<marks.length)?marks[i+1].start:o.length); });
+      var now2=Date.now();
+      ids.forEach(function(j){
+        var sec=secs[j.id];
+        if(sec!==undefined){
+          var ti=sec.lastIndexOf(j.tok);
+          if(ti>=0){
+            var mm=sec.slice(ti+j.tok.length).match(/^(\d+)__\r?\n?$/);
+            if(mm){
+              var out=sec.slice(0,ti); if(out.slice(-1)==="\n") out=out.slice(0,-1);
+              j.done=true; j.result={errno:parseInt(mm[1],10),stdout:out,stderr:""};
+              if(j.resolve) j.resolve(j.result);
+              return;
+            }
+          }
+        }
+        j.tries++;
+        if(j.tries>=j.maxTries){ j.done=true; j.result={errno:-1,stdout:"",stderr:"timeout"}; if(j.resolve) j.resolve(j.result); }
+        else j.due=now2+j.step;
+      });
+      bgSchedule(b);
+    },function(){ b.polling=false; bgSchedule(b); });
+  }
+  function bgRun(cmd,tag,firstMs,stepMs,maxTries){
+    var tg=String(tag||"job").replace(/[^A-Za-z0-9_]/g,"_");
+    return bgBatchLaunch("ui_run_"+tg+"_",[{id:"job",cmd:cmd}]).wait("job",firstMs,stepMs,maxTries);
+  }
 
-  // ---- fire readAll shell NOW so it runs while JS below sets up event listeners ----
+  // ---- readAll shell runs detached so the WebUI paints from cache first ----
   var __earlyReadCmd=[
     'echo "ver=$(grep -m1 \'^version=\' "'+MOD+'/module.prop" 2>/dev/null | cut -d= -f2-)"',
     'echo "eng=$(grep -m1 \'^ENGINE=\' "'+MOD+'/engine.sh" 2>/dev/null | cut -d= -f2-)"',
@@ -58,6 +147,8 @@
     'cat "'+AS_CONF+'" 2>/dev/null',
     '[ -s "'+KEYBOX+'" ] && echo "kb=$(wc -c < "'+KEYBOX+'")|$(stat -c %Y "'+KEYBOX+'" 2>/dev/null)" || echo "kb=0|"',
     'echo "keybox_name=$(sed -n \'s/^keybox_name=//p\' "'+AS+'/state" 2>/dev/null | head -1)"',
+    'echo "kb_match_result=$(sed -n \'s/^kb_match_result=//p\' "'+AS+'/state" 2>/dev/null | head -1)"',
+    'echo "kb_match_manufacturer=$(sed -n \'s/^kb_match_manufacturer=//p\' "'+AS+'/state" 2>/dev/null | head -1)"',
     'echo "pif_name=$(sed -n \'s/^pif_name=//p\' "'+AS+'/state" 2>/dev/null | head -1)"',
     'echo "pif_model=$(sed -n \'s/^pif_model=//p\' "'+AS+'/state" 2>/dev/null | head -1)"',
     'echo "fm_path=$(sed -n \'s/^fm_path=//p\' "'+AS+'/state" 2>/dev/null | head -1)"',
@@ -66,7 +157,7 @@
     'echo "--spoof--"',
     'for f in "'+MOD+'/custom.pif.prop" "'+CFG+'/custom.pif.prop" "'+MOD+'/pif.prop" "'+CFG+'/pif.prop"; do [ -s "$f" ] && grep -qiE \'^(spoof|DEBUG)\' "$f" && { grep -iE \'^(spoof|DEBUG)\' "$f"; break; }; done'
   ].join("; ");
-  var __earlyReadP=ksuExec(__earlyReadCmd);
+  var __readP=null;
 
   // ---- debounced config writes (one shell for a burst of toggles) ----
   var _pend={}, _timer=null;
@@ -81,12 +172,54 @@
     spoof_system_properties:"1",spoof_os_security_patch_level_property:"1",
     spoof_vendor_security_patch_level_property:"1",spoof_boot_security_patch_level_property:"1",
     system_patch_mode:"auto",system_patch_date:"",vendor_patch_mode:"auto",vendor_patch_date:"",
-    boot_patch_mode:"auto",boot_patch_date:"",custom_keybox:"0",custom_pif:"0",interval_sec:"3600",
+    boot_patch_mode:"auto",boot_patch_date:"",custom_keybox:"0",mfr_auto_match:"0",mfr_sources:"evoker,keybox_hub,repo",custom_pif:"0",interval_sec:"3600",
     check_mode:"both",kb_source:"repo",hide_rom_markers:"0",auto_target:"1"};
   function conf(S,k){ return (S[k]!==undefined&&S[k]!=="")?S[k]:DEFAULTS[k]; }
+  function mfrState(S,D){
+    var o=(D&&typeof D==="object")?D:{}, has=Object.prototype.hasOwnProperty;
+    var v=has.call(o,"mfr_auto_match")?(o.mfr_auto_match||""):"";
+    if(v!=="0"&&v!=="1") v=conf(S||{},"mfr_auto_match");
+    function pick(dk,sk){ if(has.call(o,dk)) return String(o[dk]||""); return (S&&S[sk]!==undefined)?String(S[sk]):""; }
+    return {on:v==="1",result:pick("kb_match_result","kb_match_result"),manufacturer:pick("kb_match_manufacturer","kb_match_manufacturer"),
+      name:pick("kb_match_name","kb_match_name"),source:pick("kb_match_source","kb_match_source"),reason:pick("kb_match_reason","kb_match_reason")};
+  }
+  var MFR_SRC_KEYS=["evoker","keybox_hub","repo"];
+  function mfrSourcesOf(S){
+    var raw=conf(S||{},"mfr_sources"), out=[];
+    String(raw||"").toLowerCase().split(/[,\s]+/).forEach(function(t){
+      if(MFR_SRC_KEYS.indexOf(t)>=0 && out.indexOf(t)<0) out.push(t);
+    });
+    if(!out.length) out=MFR_SRC_KEYS.slice();
+    return out;
+  }
+  function mfrSourcesCsv(list){
+    var out=[]; MFR_SRC_KEYS.forEach(function(k){ if(list&&list.indexOf(k)>=0) out.push(k); });
+    return out.join(",");
+  }
+  function mfrSourceLabel(k){
+    return k==="evoker"?tr("mfr_src_ev","Evoker RKP"):(k==="keybox_hub"?tr("mfr_src_hub","Keybox Hub"):tr("mfr_src_repo","Keybox Repo"));
+  }
+  function mfrSourceSummary(list){
+    if(list.length===MFR_SRC_KEYS.length) return tr("mfr_src_all","All sources");
+    return list.map(mfrSourceLabel).join(" · ");
+  }
+  function paintMfrSourcesRow(S,show){
+    var row=document.getElementById("mfrSrcRow"); if(!row) return;
+    row.hidden=!show;
+    var list=mfrSourcesOf(S);
+    var sub=document.getElementById("mfrSrcSub"); if(sub) sub.textContent=mfrSourceSummary(list);
+    var val=document.getElementById("mfrSrcVal"); if(val) val.textContent=list.length+"/"+MFR_SRC_KEYS.length;
+  }
   function kbMiniLabel(S){
     S=S||{};
     if(conf(S,"custom_keybox")==="1") return tr("kb_lbl_custom","Custom");
+    var v=mfrState(S,null);
+    if(v.on){
+      if(v.result==="found") return v.manufacturer||tr("kb_lbl_mfr","Match");
+      if(v.result==="not_found") return tr("kb_lbl_nomatch","No match");
+      if(v.result==="error") return tr("kb_lbl_mfrerr","Match error");
+      return tr("kb_lbl_mfr","Match");
+    }
     return conf(S,"kb_source")==="evoker"?tr("kb_lbl_evoker","Evoker"):tr("kb_lbl_repo","Repo");
   }
   function paintKbMini(S){ var el=q(".statusbar .lab small"); if(el&&S) el.textContent=kbMiniLabel(S); }
@@ -95,7 +228,7 @@
   var toastEl=document.getElementById("toast"),tt;
   function toast(m,ms){ if(!toastEl) return; toastEl.textContent=m; toastEl.classList.add("show"); clearTimeout(tt); tt=setTimeout(function(){ toastEl.classList.remove("show"); }, ms||1900); }
 
-  // ---- one shell for the whole first paint (fired early, see __earlyReadP) ----
+  // ---- one shell for the whole first paint (batched, see bootBatch) ----
   function parseReadAll(r){
     var o={spoof:[]}, inSpoof=false;
     (r.stdout||"").split("\n").forEach(function(l){
@@ -106,24 +239,59 @@
     return o;
   }
   function readAll(fresh){
-    if(fresh) __earlyReadP=ksuExec(__earlyReadCmd);
-    return __earlyReadP.then(parseReadAll);
+    if(fresh) __readP=null;
+    if(__readP) return __readP;
+    var b=bootBatch();
+    var pr=(fresh||!b.jobs.read)?bgRun(__earlyReadCmd,"read",420,300,25):b.wait("read",500,250,25);
+    var p=pr.then(parseReadAll);
+    __readP=p;
+    p.then(function(){ if(__readP===p) __readP=null; },function(){ if(__readP===p) __readP=null; });
+    return p;
+  }
+
+  // ---- boot batch: read + doctor + optional meta in one detached shell ----
+  var __bootBatch=null;
+  function bootBatch(){
+    if(__bootBatch) return __bootBatch;
+    var specs=[{id:"read",cmd:__earlyReadCmd},{id:"doctor",cmd:"sh "+shq(MOD+"/doctor.sh")+" status"}];
+    if(metaStale()) specs.push({id:"meta",cmd:metaCmd()});
+    __bootBatch=bgBatchLaunch("ui_boot_",specs);
+    return __bootBatch;
   }
 
   // ---- auto keybox name from the server mirror (/meta.json), like v1.0.4 ----
   // The status card shows WHICH keybox the server currently serves, independent
   // of any custom keybox the user picked (the custom name shows in its own row).
-  // Fetched once; engines are tried in turn since no one downloader works on all.
+  // Cached with a 24h TTL so a normal launch does not hit the network at all.
+  var META_KEY="as_meta_key_name", META_TS_KEY="as_meta_key_ts", META_TTL=24*60*60*1000;
   var metaKeyName="";
-  function fetchMetaName(){
+  try{ metaKeyName=localStorage.getItem(META_KEY)||""; }catch(e){}
+  var metaBusy=false;
+  function metaStale(){
+    if(!metaKeyName) return true;
+    try{ var ts=parseInt(localStorage.getItem(META_TS_KEY)||"0",10)||0; return !(ts>0&&Date.now()-ts<META_TTL); }catch(e){ return true; }
+  }
+  function metaCmd(){
     var U="https://evoker.qzz.io/meta.json";
-    var cmd='A=$(ls '+shq(MOD)+'/bin/*/asfetch 2>/dev/null | head -1); '
+    return 'A=$(ls '+shq(MOD)+'/bin/*/asfetch 2>/dev/null | head -1); '
       +'B=""; for b in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox; do [ -x "$b" ] && { B="$b"; break; }; done; '
       +'O=""; [ -n "$A" ] && O=$("$A" -T 8 '+shq(U)+' 2>/dev/null); '
       +'[ -z "$O" ] && [ -n "$B" ] && O=$("$B" wget -q -T 10 -O - '+shq(U)+' 2>/dev/null); '
       +'[ -z "$O" ] && command -v curl >/dev/null 2>&1 && O=$(curl -fsSL --max-time 12 '+shq(U)+' 2>/dev/null); '
       +'echo "$O" | grep -o \'"filename"[^,]*\' | head -1';
-    return ksuExec(cmd).then(function(r){ var m=(r.stdout||"").match(/"([^"]+)\.xml"/); return m?m[1]:""; });
+  }
+  function metaApply(r){
+    var m=(r&&r.stdout||"").match(/"([^"]+)\.xml"/);
+    if(m&&m[1]){ metaKeyName=m[1]; try{ localStorage.setItem(META_KEY,metaKeyName); localStorage.setItem(META_TS_KEY,String(Date.now())); }catch(e){} }
+    return metaKeyName;
+  }
+  function fetchMetaName(){
+    if(metaBusy) return Promise.resolve(metaKeyName);
+    if(!metaStale()) return Promise.resolve(metaKeyName);
+    metaBusy=true;
+    var b=bootBatch();
+    var req=b.jobs.meta?b.wait("meta",3100,1500,1):bgRun(metaCmd(),"meta",2000,2000,20);
+    return req.then(function(r){ metaBusy=false; return metaApply(r); },function(){ metaBusy=false; return metaKeyName; });
   }
   function applyMetaName(){
     if(!metaKeyName) return;
@@ -211,6 +379,7 @@
     if(ckn && cks){ if(bytes>0){ ckn.textContent=(kbn||"keybox.xml").replace(/\.xml$/i,""); cks.textContent=tr("ck_selk","Selected keybox"); } }
     // custom keybox overwrites the auto-fetched one, so grey out auto-keybox
     setAutoKbDisabled(!!(ckSw && ckSw.checked));
+    paintMfrUI(S,__lastDoc);
     var ckDelEl=document.getElementById("ckDel"); if(ckDelEl) ckDelEl.hidden=!(ckSw && ckSw.checked && bytes>0);
     var impDelEl=document.getElementById("impDel"); if(impDelEl) impDelEl.hidden=!pifCustom;
     if(pifCustom) setImpRowSel(S.pif_model,S.pif_name); else setImpRowSel("","");
@@ -220,7 +389,6 @@
     var _rmShort=(_rmMode==="interval"?tr("rm_interval","Every interval"):(_rmMode==="loss"?tr("rm_loss","On loss"):tr("rm_both","Both")));
     var iv=q('[data-k="check every interval"] .val'); if(iv) iv.textContent=fmtMins(mins)+" · "+_rmShort;
     curInterval=mins; curRepairMode=_rmMode;
-    qa(".kb-src").forEach(function(b){ b.classList.toggle("solid",b.dataset.src===(S.kb_source||"repo")); });
     // ROM + auto targeting
     setToggle("block rom spoof pixelprops pihooks", conf(S,"rom_spoof_block")==="1");
     setToggle("hide rom identity version", conf(S,"hide_rom_markers")==="1");
@@ -316,8 +484,128 @@
     var cp=document.getElementById("ckPick"); if(cp) cp.classList.toggle("reveal",e.target.checked);
     setAutoKbDisabled(e.target.checked);
     var cd=document.getElementById("ckDel"); if(cd && !e.target.checked) cd.hidden=true;
-    if(__lastS){ __lastS.custom_keybox=e.target.checked?"1":"0"; paintKbMini(__lastS); }
+    if(__lastS){ __lastS.custom_keybox=e.target.checked?"1":"0"; paintKbMini(__lastS); paintMfrUI(__lastS,__lastDoc); }
     if(e.target.checked) ckRefresh(); });
+  var mfrPending=false, mfrWatchSeq=0, mfrWatchTimer=null, mfrProgress="";
+  function mfrProgressLabel(p){
+    if(p==="evoker") return tr("mfr_src_ev","Evoker RKP");
+    if(p==="hub") return tr("mfr_src_hub","Keybox Hub");
+    if(p==="repo"||p==="mirror") return tr("mfr_src_repo","Keybox Repo");
+    return "";
+  }
+  function mfrCheckingText(){
+    var l=mfrProgressLabel(mfrProgress);
+    return tr("mfr_checking","Checking manufacturer match…")+(l?" · "+l:"");
+  }
+  function mfrWatchStop(){
+    mfrWatchSeq++;
+    if(mfrWatchTimer){ clearTimeout(mfrWatchTimer); mfrWatchTimer=null; }
+    mfrPending=false; mfrProgress="";
+  }
+  function mfrWatchStart(pre){
+    mfrWatchSeq++;
+    var seq=mfrWatchSeq, mark=AS+"/tmp/mfr_check_"+seq, prog=AS+"/tmp/mfr_progress_"+seq, tries=0, finished=false;
+    var launchSec=Math.floor(Date.now()/1000);
+    if(mfrWatchTimer){ clearTimeout(mfrWatchTimer); mfrWatchTimer=null; }
+    mfrPending=true; mfrProgress="";
+    ksuBg("mkdir -p "+shq(AS+"/tmp")+"; rm -f "+shq(mark)+" "+shq(prog)+"; "+(pre?pre+"; ":"")+"KEYBOX_MFR_PROGRESS="+shq(prog)+" sh "+shq(MOD+"/keybox_fetch.sh")+" </dev/null >/dev/null 2>&1; echo $? > "+shq(mark)+"; sh "+shq(MOD+"/status_fetch.sh")+" manual </dev/null >/dev/null 2>&1");
+    function finish(){
+      if(finished||seq!==mfrWatchSeq) return;
+      finished=true;
+      mfrWatchTimer=null; mfrPending=false; mfrProgress="";
+      var done=function(){
+        if(seq!==mfrWatchSeq) return;
+        try{ paintMfrUI(__lastS||{},__lastDoc); if(__lastS) paintKbMini(__lastS); }catch(e){}
+        ksuBg("rm -f "+shq(mark)+" "+shq(prog));
+      };
+      fetchDoctor().then(done,done);
+    }
+    function freshState(D){
+      if(seq!==mfrWatchSeq||finished||!D) return false;
+      if(!D.kb_match_result) return false;
+      var ts=Date.parse(D.kb_match_ts||"");
+      return isFinite(ts)&&ts>=launchSec-1;
+    }
+    function tick(){
+      if(finished||seq!==mfrWatchSeq) return;
+      ksuExec("printf 'M='; cat "+shq(mark)+" 2>/dev/null; printf '\\nP='; cat "+shq(prog)+" 2>/dev/null").then(function(r){
+        if(finished||seq!==mfrWatchSeq) return;
+        var out=r.stdout||"", mm=out.match(/(?:^|\n)M=([^\n]*)/), pm=out.match(/(?:^|\n)P=([^\n]*)/);
+        if(mm&&mm[1].trim()!==""){ finish(); return; }
+        var np=pm?pm[1].trim():"";
+        if(np!==mfrProgress){ mfrProgress=np; try{ paintMfrUI(__lastS||{},__lastDoc); if(__lastS) paintKbMini(__lastS); }catch(e){} }
+        if(++tries>=200){ finish(); return; }
+        if(tries%5===2){
+          fetchDoctor().then(function(D){ if(freshState(D)) finish(); },function(){});
+        }
+        mfrWatchTimer=setTimeout(tick,1200);
+      },function(){
+        if(finished||seq!==mfrWatchSeq) return;
+        if(++tries>=200){ finish(); return; }
+        mfrWatchTimer=setTimeout(tick,1500);
+      });
+    }
+    mfrWatchTimer=setTimeout(tick,1200);
+  }
+  var mfrI=dkInput("keybox manufacturer match");
+  if(mfrI) mfrI.addEventListener("change",function(e){
+    var on=!!e.target.checked;
+    settingOn("mfr_auto_match",on); flushNow();
+    if(on) mfrWatchStart('sh '+shq(STORE)+' set mfr_auto_match 1'); else mfrWatchStop();
+    if(__lastS){ __lastS.mfr_auto_match=on?"1":"0";
+      ["kb_match_result","kb_match_manufacturer","kb_match_name","kb_match_source","kb_match_reason","kb_match_hash","kb_match_expires","kb_match_ts"].forEach(function(k){ __lastS[k]=""; }); }
+    if(__lastDoc){ __lastDoc.mfr_auto_match=on?"1":"0";
+      ["kb_match_result","kb_match_manufacturer","kb_match_name","kb_match_source","kb_match_reason","kb_match_hash","kb_match_expires","kb_match_ts"].forEach(function(k){ __lastDoc[k]=""; }); }
+    paintMfrUI(__lastS||{},__lastDoc);
+    if(__lastS) paintKbMini(__lastS);
+    toast(tr(on?"mfr_checking":"mfr_off", on?"Checking manufacturer match…":"Manufacturer match off"),3000);
+    if(!on) deferBg('sh '+shq(STORE)+' set mfr_auto_match 0');
+  });
+  // Manufacturer match sources: multi-select, one or more of Evoker RKP / Keybox Hub / Keybox Repo.
+  var mfrSrcModal=document.getElementById("mfrSrcModal");
+  var mfrSrcOptsEl=document.getElementById("mfrSrcOpts");
+  var mfrSrcEdit=[];
+  function mfrSrcModalPaint(){
+    qa("#mfrSrcOpts .pill").forEach(function(b){
+      var on=mfrSrcEdit.indexOf(b.getAttribute("data-msrc"))>=0;
+      b.classList.toggle("solid",on); b.setAttribute("aria-pressed",on?"true":"false");
+    });
+  }
+  function mfrSrcModalOpen(){
+    var S=(__lastS&&__lastS.mfr_sources!==undefined)?__lastS:((__lastDoc&&__lastDoc.mfr_sources!==undefined)?__lastDoc:{});
+    mfrSrcEdit=mfrSourcesOf(S).slice(); mfrSrcModalPaint(); openM(mfrSrcModal);
+  }
+  function mfrSrcModalClose(){ closeM(mfrSrcModal); }
+  function mfrSrcModalSave(){
+    if(!mfrSrcEdit.length){ toast(tr("mfr_src_need","Select at least one source"),2800); return; }
+    var csv=mfrSourcesCsv(mfrSrcEdit), S=__lastS||{}, active=mfrState(S,__lastDoc).on && conf(S,"custom_keybox")!=="1";
+    if(__lastS) __lastS.mfr_sources=csv;
+    if(__lastDoc) __lastDoc.mfr_sources=csv;
+    if(active){
+      ["kb_match_result","kb_match_manufacturer","kb_match_name","kb_match_source","kb_match_reason","kb_match_hash","kb_match_expires","kb_match_ts"].forEach(function(k){ if(__lastS) __lastS[k]=""; if(__lastDoc) __lastDoc[k]=""; });
+    }
+    closeM(mfrSrcModal);
+    if(active) mfrWatchStart('sh '+shq(STORE)+' set mfr_sources '+shq(csv));
+    try{ paintMfrUI(__lastS||{},__lastDoc); if(__lastS) paintKbMini(__lastS); }catch(e){}
+    if(active){
+      toast(tr("mfr_src_saved","Sources saved, checking keybox…"),3000);
+    } else {
+      setting("mfr_sources",csv); flushNow();
+      toast(tr("mfr_src_saved","Sources saved, checking keybox…"),2200);
+    }
+  }
+  var mfrSrcRowEl=document.getElementById("mfrSrcRow");
+  if(mfrSrcRowEl) mfrSrcRowEl.addEventListener("click",mfrSrcModalOpen);
+  if(mfrSrcOptsEl) mfrSrcOptsEl.addEventListener("click",function(e){
+    var b=e.target&&e.target.closest?e.target.closest("[data-msrc]"):null; if(!b) return;
+    var k=b.getAttribute("data-msrc"); if(MFR_SRC_KEYS.indexOf(k)<0) return;
+    var i=mfrSrcEdit.indexOf(k); if(i>=0) mfrSrcEdit.splice(i,1); else mfrSrcEdit.push(k);
+    mfrSrcModalPaint();
+  });
+  var mfrSrcClose=document.getElementById("mfrSrcClose"); if(mfrSrcClose) mfrSrcClose.addEventListener("click",mfrSrcModalClose);
+  var mfrSrcCancel=document.getElementById("mfrSrcCancel"); if(mfrSrcCancel) mfrSrcCancel.addEventListener("click",mfrSrcModalClose);
+  var mfrSrcSave=document.getElementById("mfrSrcSave"); if(mfrSrcSave) mfrSrcSave.addEventListener("click",mfrSrcModalSave);
+  if(mfrSrcModal) mfrSrcModal.addEventListener("click",function(e){ if(e.target===mfrSrcModal) mfrSrcModalClose(); });
   // Advanced toggles
   var rsI=dkInput("block rom spoof pixelprops pihooks");
   if(rsI) rsI.addEventListener("change",function(e){ settingOn("rom_spoof_block",e.target.checked); });
@@ -482,12 +770,18 @@
 
   // ---- Widevine L1 fix (real, gated, confirmed) ----
   var wvRow=document.getElementById("wvRow"),wvBtn=document.getElementById("wvBtn"),wvSub=document.getElementById("wvSub");
-  var wvSupported=null, wvConfirm=false;
-  if(wvRow){
+  var wvSupported=null, wvConfirm=false, wvChecked=false;
+  function wvCheck(){
+    if(wvChecked||!wvRow) return;
+    wvChecked=true;
     ksuExec("sh "+shq(MOD+"/widevine_l1.sh")+" --check").then(function(r){
       wvSupported=/^supported:/.test((r.stdout||"").trim());
       if(!wvSupported && wvSub){ wvSub.textContent=tr("wv_unsup","Not supported on this device"); if(wvBtn){ wvBtn.textContent="N/A"; wvBtn.className="pill"; wvBtn.style.opacity=".5"; } }
     });
+  }
+  if(wvRow){
+    var wvAdvTab=q('.tab[data-pg="pgAdv"]');
+    if(wvAdvTab) wvAdvTab.addEventListener("click",function(){ setTimeout(wvCheck,0); });
     wvRow.addEventListener("click",function(){
       if(wvSupported===false){ toast(tr("wv_unsup2","KmInstallKeybox not present, this device is not supported"),3500); return; }
       if(!wvConfirm){ wvConfirm=true; if(wvBtn) wvBtn.textContent=tr("wv_tap_again","Tap again"); if(wvSub) wvSub.textContent=tr("wv_perm","PERMANENT and cannot be reverted. Tap again to confirm.");
@@ -527,7 +821,55 @@
   function closeM(m){ if(!m) return; m.classList.remove("show"); setTimeout(function(){ m.hidden=true; },220); }
   // custom keybox overwrites the auto-fetched one, so auto-keybox is greyed out
   // (disabled) while a custom keybox is in use.
-  function setAutoKbDisabled(d){ var row=dkRow("keybox auto check"), inp=dkInput("keybox auto check"); if(inp) inp.disabled=!!d; if(row) row.classList.toggle("off",!!d); }
+  function setAutoKbDisabled(d){
+    var row=dkRow("keybox auto check"), inp=dkInput("keybox auto check"); if(inp) inp.disabled=!!d; if(row) row.classList.toggle("off",!!d);
+    var mr=dkRow("keybox manufacturer match"), mi=dkInput("keybox manufacturer match"); if(mi) mi.disabled=!!d; if(mr) mr.classList.toggle("off",!!d);
+  }
+  function paintMfrUI(S,D){
+    S=S||{};
+    var custom=conf(S,"custom_keybox")==="1", v=mfrState(S,D);
+    setToggle("keybox manufacturer match", v.on);
+    qa(".kb-src").forEach(function(b){ b.disabled=!!v.on; b.classList.toggle("solid",b.dataset.src===(conf(S,"kb_source")==="evoker"?"evoker":"repo")); });
+    var srcS=document.getElementById("kbSrcS");
+    if(srcS) srcS.textContent=v.on?tr("kb_src_mfr","Handled by manufacturer match"):tr("kb_src_s","Auto-fetch origin");
+    var mfrSrcState=(S.mfr_sources!==undefined)?S:((D&&D.mfr_sources!==undefined)?D:{});
+    paintMfrSourcesRow(mfrSrcState,v.on&&!custom);
+    var sub=document.getElementById("mfrSub");
+    var checking=mfrPending&&v.on&&!custom;
+    if(sub){
+      var t;
+      if(custom) t=tr("mfr_off_s","Disabled while custom keybox is active");
+      else if(!v.on) t=tr("mfr_s","Auto-fetch a keybox matching this device");
+      else if(checking) t=mfrCheckingText();
+      else if(v.result==="found") t=tr("mfr_ok","Keybox matches this device");
+      else if(v.result==="not_found") t=tr("mfr_none","No matching keybox");
+      else if(v.result==="error") t=tr("mfr_err","Keybox match check failed");
+      else t=tr("mfr_wait","Waiting for next check");
+      sub.textContent=t;
+    }
+    var dsub=document.getElementById("docMfrSub"), dbadge=document.getElementById("docMfrBadge");
+    if(dsub||dbadge){
+      var ds="—", db="…", dc="off";
+      if(custom){ ds=tr("mfr_off_s","Disabled while custom keybox is active"); db=tr("mfr_off_b","Off"); dc="off"; }
+      else if(!v.on){ ds=tr("mfr_s","Auto-fetch a keybox matching this device"); db=tr("mfr_off_b","Off"); dc="off"; }
+      else if(checking){ ds=mfrCheckingText(); db="…"; dc="off"; }
+      else if(v.result==="found"){
+        ds=[v.manufacturer,v.name].filter(function(x){return !!x;}).join(" · ")||tr("mfr_ok","Keybox matches this device");
+        db="OK"; dc="";
+      } else if(v.result==="not_found"){
+        ds=v.manufacturer?(tr("mfr_none_s","No keybox found for")+" "+v.manufacturer):tr("mfr_none","No matching keybox");
+        db=tr("mfr_none_b","No match"); dc="warn";
+      } else if(v.result==="error"){
+        ds=(v.reason==="no_manufacturer")?tr("mfr_r_mfr","Device manufacturer unknown")
+          :(v.reason==="sources_unreachable")?tr("mfr_r_net","Keybox sources unreachable")
+          :(v.reason==="download_failed")?tr("mfr_r_dl","Matching keybox download failed")
+          :tr("mfr_err","Keybox match check failed");
+        db=tr("mfr_err_b","Error"); dc="bad";
+      } else { ds=tr("mfr_wait","Waiting for next check"); db="…"; dc="off"; }
+      if(dsub) dsub.textContent=ds;
+      if(dbadge){ dbadge.textContent=db; dbadge.className="badge"+(dc?" "+dc:""); }
+    }
+  }
   // Import fingerprint row subtitle: show the active fingerprint (model · name)
   // when one is imported/applied, else the default hint.
   function prettyPif(n){ return String(n||"").replace(/\.(pif\.)?prop$/i,"").replace(/\.json$/i,""); }
@@ -585,47 +927,23 @@
   }
 
   // ---- Beta Pixel fingerprints (Advanced accordion) ----
-  // The list comes from beta_pif.sh list, which reads the bundled Pixel beta
-  // props (pifs/) shipped in the module — no network fetch. It falls back to the
-  // embedded BETA_MODELS set below (kept in sync with pifs/) when the local list
-  // is empty. Picking one imports it as a custom pif.
+  // Bundled Pixel beta props (pifs/) are mirrored below (kept in sync with
+  // pifs/), so the picker renders instantly with no root shell on open.
   var BETA_MODELS={bluejay:"Pixel 6a",cubs:"Pixel 11",felix:"Pixel Fold",grizzly:"Pixel 11 Pro",kodiak:"Pixel 11 Pro XL",tangorpro:"Pixel Tablet",yogi:"Pixel 11 Pro Fold"};
-  var betaModels={};
+  var BETA_META={bluejay:"2026-12-05 · SDK 32",cubs:"2026-12-05 · SDK 37",felix:"2026-12-05 · SDK 33",grizzly:"2026-12-05 · SDK 37",kodiak:"2026-12-05 · SDK 37",tangorpro:"2026-12-05 · SDK 33",yogi:"2026-12-05 · SDK 37"};
   var betaHead=document.getElementById("betaHead"),betaAcc=document.getElementById("betaAcc");
   var betaBusy=false, betaLoaded=false;
   function betaCurCode(){ var pn=(__lastS&&__lastS.pif_name)||""; var m=pn.match(/^([A-Za-z0-9_]+)\.pif\.prop$/); return m?m[1]:""; }
-  function betaName(code){ return betaModels[code]||BETA_MODELS[code]||code; }
+  function betaName(code){ return BETA_MODELS[code]||code; }
+  var betaMeta=BETA_META;
   function betaRow(code){ var m=betaName(code), sel=betaCurCode()===code;
     return '<div class="beta'+(sel?" sel":"")+'" data-c="'+esc(code)+'"><div class="bn"><div class="m">'+esc(m)+'</div><div class="c">'+esc(code)+(betaMeta[code]?' · '+esc(betaMeta[code]):'')+'</div></div><span class="ck">'+CHK2+'</span></div>'; }
   function betaRender(codes){ if(!betaAcc) return; var qy=""; var bs=document.getElementById("betaSearch"); if(bs) qy=bs.value.trim().toLowerCase();
     var blist=codes.filter(function(c){ if(!qy) return true; var hay=(c+" "+betaName(c)+" "+(betaMeta[c]||"")).toLowerCase(); return hay.indexOf(qy)>=0; });
     betaAcc.innerHTML=blist.length?blist.map(betaRow).join(""):'<div class="beta-loading">'+esc(tr("beta_none","No fingerprints match"))+'</div>';
     if(betaHead&&betaHead.classList.contains("open")) betaAcc.style.maxHeight=betaAcc.scrollHeight+"px"; }
-  var betaLiveCodes=null, betaFetchP=null, betaMeta={};
-  function betaFetch(){
-    if(betaFetchP) return betaFetchP;
-    betaFetchP=ksuExec("sh "+shq(MOD+"/beta_pif.sh")+" list").then(function(r){
-      var codes=(r.stdout||"").split("\n").map(function(s){ return s.trim(); }).filter(function(c){ return /^[A-Za-z0-9_]+$/.test(c); });
-      return ksuExec("sh "+shq(MOD+"/beta_pif.sh")+" meta").then(function(rm){
-        (rm.stdout||"").split("\n").forEach(function(l){ l=l.replace(/\r$/,""); if(!l.trim()) return;
-          var p=l.split("\t");
-          if(p.length>=4){ betaModels[p[0]]=p[1]||BETA_MODELS[p[0]]||p[0]; betaMeta[p[0]]=(p[2]||"?")+" · SDK "+(p[3]||"?"); }
-          else { var w=l.trim().split(/\s+/); if(w.length>=3) betaMeta[w[0]]=w[1]+" · SDK "+w[2]; }
-        });
-        if(!codes.length) codes=Object.keys(BETA_MODELS);
-        codes.sort(function(a,b){ return betaName(a).localeCompare(betaName(b)); });
-        return codes;
-      });
-    }).then(function(codes){ betaLiveCodes=codes; return codes; });
-    return betaFetchP;
-  }
-  function betaLoad(){ if(betaLoaded) return; betaLoaded=true;
-    if(betaLiveCodes){ betaRender(betaLiveCodes); return; }
-    if(betaAcc) betaAcc.innerHTML='<div class="beta-loading"><div class="spin"></div><span data-i="beta_fetching">Fetching fingerprints...</span></div>';
-    if(betaHead&&betaHead.classList.contains("open")) betaAcc.style.maxHeight=betaAcc.scrollHeight+"px";
-    betaFetch().then(function(codes){ betaRender(codes); });
-  }
-  setTimeout(function(){ betaFetch(); },800);
+  var betaLiveCodes=Object.keys(BETA_MODELS).sort(function(a,b){ return betaName(a).localeCompare(betaName(b)); });
+  function betaLoad(){ if(betaLoaded) return; betaLoaded=true; betaRender(betaLiveCodes); }
   var betaSearchEl=document.getElementById("betaSearch");
   if(betaSearchEl) betaSearchEl.addEventListener("input",function(){ if(betaLiveCodes) betaRender(betaLiveCodes); });
   if(betaHead&&betaAcc){
@@ -777,7 +1095,7 @@
     ksuExec("cp -f "+shq(KEYBOX)+" "+shq(KEYBOX+".bak")+" 2>/dev/null; cp -f "+shq(srcPath)+" "+shq(KEYBOX)+" && chmod 600 "+shq(KEYBOX)+" && sh "+shq(STORE)+" set custom_keybox 1 && sh "+shq(STORE)+" state-set keybox_name "+shq(dispName)).then(function(r){
       if(r.errno===0){ deferBg('. "'+MOD+'/attest.sh" 2>/dev/null; command -v teesim_gen_config >/dev/null 2>&1 && teesim_gen_config');
         var h=q('#ckPick .txt .h'),s=q('#ckPick .txt .s'); if(h)h.textContent=String(dispName).replace(/\.xml$/i,""); if(s)s.textContent=tr("ck_selk","Selected keybox");
-        if(ckDel)ckDel.hidden=false; var sw=document.getElementById("ckSw"); if(sw)sw.checked=true; var cp=document.getElementById("ckPick"); if(cp)cp.classList.add("reveal"); setAutoKbDisabled(true); if(__lastS){ __lastS.custom_keybox="1"; __lastS.kb="1|"; __lastS.keybox_name=String(dispName); paintKbMini(__lastS); } ckRefresh(); fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); closeM(kblibModal); toast(tr("t_kb_selected","Keybox selected:")+" "+dispName,3000); }
+        if(ckDel)ckDel.hidden=false; var sw=document.getElementById("ckSw"); if(sw)sw.checked=true; var cp=document.getElementById("ckPick"); if(cp)cp.classList.add("reveal"); setAutoKbDisabled(true); if(__lastS){ __lastS.custom_keybox="1"; __lastS.kb="1|"; __lastS.keybox_name=String(dispName); paintKbMini(__lastS); paintMfrUI(__lastS,__lastDoc); } ckRefresh(); fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); closeM(kblibModal); toast(tr("t_kb_selected","Keybox selected:")+" "+dispName,3000); }
       else toast(tr("kb_lib_fail","Apply failed"),3000);
     });
   }
@@ -813,7 +1131,7 @@
     if(v==="__repo"){ closeM(kblibModal); openKbRepo(); return; }
     if(v==="__kbhub"){ closeM(kblibModal); kbHubOpen(); return; }
     if(v==="__auto"){ deferBg('sh '+shq(STORE)+' set custom_keybox 0; sh '+shq(STORE)+' state-del keybox_name; rm -f '+shq(KEYBOX)+'; sh "'+MOD+'/keybox_fetch.sh" >/dev/null 2>&1; . "'+MOD+'/attest.sh" 2>/dev/null; command -v teesim_gen_config >/dev/null 2>&1 && teesim_gen_config');
-      var sw=document.getElementById("ckSw"); if(sw)sw.checked=false; var cp=document.getElementById("ckPick"); if(cp)cp.classList.remove("reveal"); setAutoKbDisabled(false); if(ckDel)ckDel.hidden=true; if(__lastS){ __lastS.custom_keybox="0"; __lastS.kb="0|"; __lastS.keybox_name=""; paintKbMini(__lastS); } closeM(kblibModal); ckRefresh(); setTimeout(function(){ fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); },8000); toast(tr("t_back_kb","Back to automatic keybox"),3000); return; }
+      var sw=document.getElementById("ckSw"); if(sw)sw.checked=false; var cp=document.getElementById("ckPick"); if(cp)cp.classList.remove("reveal"); setAutoKbDisabled(false); if(ckDel)ckDel.hidden=true; if(__lastS){ __lastS.custom_keybox="0"; __lastS.kb="0|"; __lastS.keybox_name=""; paintKbMini(__lastS); paintMfrUI(__lastS,__lastDoc); } closeM(kblibModal); ckRefresh(); setTimeout(function(){ fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); },8000); toast(tr("t_back_kb","Back to automatic keybox"),3000); return; }
     if(v==="keybox.xml") return;
     kbLibActivate(CFG+"/"+v, v==="keybox.xml.bak"?"backup":v);
   });
@@ -1564,7 +1882,7 @@
       }
       ksuExec("mkdir -p "+shq(CFG)+" && cp -f "+shq(KEYBOX)+" "+shq(KEYBOX+".bak")+" 2>/dev/null; cp -f "+shq(path)+" "+shq(KEYBOX)+" && chmod 600 "+shq(KEYBOX)+" && sh "+shq(STORE)+" state-set keybox_name "+shq(name)).then(function(){ closeM(fmModal);
         var h=q('#ckPick .txt .h'), s=q('#ckPick .txt .s'); if(h) h.textContent=name.replace(/\.xml$/i,""); if(s) s.textContent=tr("ck_selk","Selected keybox");
-        if(ckDel) ckDel.hidden=false; if(__lastS){ __lastS.custom_keybox="1"; __lastS.kb="1|"; __lastS.keybox_name=name; paintKbMini(__lastS); } ckRefresh(); fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); toast(tr("t_kb_selected","Keybox selected:")+" "+name,3000); });
+        if(ckDel) ckDel.hidden=false; if(__lastS){ __lastS.custom_keybox="1"; __lastS.kb="1|"; __lastS.keybox_name=name; paintKbMini(__lastS); paintMfrUI(__lastS,__lastDoc); } ckRefresh(); fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); toast(tr("t_kb_selected","Keybox selected:")+" "+name,3000); });
     });
   }
   function ckRefresh(){ ksuExec("if [ -s "+shq(KEYBOX)+" ]; then echo \"$(wc -c < "+shq(KEYBOX)+")|$(sed -n 's/^keybox_name=//p' "+shq(AS+"/state")+" 2>/dev/null | head -1)\"; else echo '0|'; fi").then(function(r){ var parts=(r.stdout||"0|").trim().split("|"); var bytes=parseInt(parts[0],10)||0; var nm=parts[1]||""; var s=q('#ckPick .txt .s'),h=q('#ckPick .txt .h'); if(bytes>0&&h&&s){ h.textContent=(nm||"keybox.xml").replace(/\.xml$/i,""); s.textContent=tr("ck_selk","Selected keybox"); } if(bytes>0&&ckDel) ckDel.hidden=false; }); }
@@ -1669,6 +1987,520 @@
     hi:{psp_t:"बिल्ड और बूट प्रॉपर्टी स्पूफ़ करें",psp_s:"बिल्ड, सत्यापित बूट और डीबग प्रॉपर्टी; security_patch.txt को नहीं छूता",psp_os_t:"सिस्टम सुरक्षा पैच स्पूफ़ करें",psp_os_s:"security_patch.txt: system · ro.build.version.security_patch",psp_vendor_t:"वेंडर सुरक्षा पैच स्पूफ़ करें",psp_vendor_s:"security_patch.txt: vendor · ro.vendor.build.security_patch",psp_boot_t:"बूट सुरक्षा पैच स्पूफ़ करें",psp_boot_s:"security_patch.txt: boot · कोई Android प्रॉपर्टी नहीं",pm_manual:"मैनुअल",psp_mode:"मोड",psp_desc:"सक्रिय fingerprint का अनुसरण करने के लिए ऑटो, या कस्टम तिथि के लिए मैनुअल चुनें। बंद करने पर fingerprint की तिथि वापस आ जाती है।",psp_custom_date:"कस्टम तिथि",psp_custom_date_s:"YYYY-MM-DD · केवल मैनुअल मोड में",psp_save_note:"सहेजने पर इस पार्टिशन की स्पूफ़िंग चालू होती है और नई तिथि लागू होती है।",psp_saved:"सुरक्षा पैच लागू हुआ"}
   };
   Object.keys(AS_I_PATCH).forEach(function(code){ if(!AS_I[code]) return; Object.keys(AS_I_PATCH[code]).forEach(function(k){ AS_I[code][k]=AS_I_PATCH[code][k]; }); });
+  // Keybox manufacturer match UI.
+  var AS_I_MFR={
+  "en": {
+    "mfr_t": "Manufacturer match",
+    "mfr_s": "Auto-fetch a keybox matching this device",
+    "mfr_ok": "Keybox matches this device",
+    "mfr_none": "No matching keybox",
+    "mfr_err": "Keybox match check failed",
+    "mfr_wait": "Waiting for next check",
+    "mfr_off": "Manufacturer match off",
+    "mfr_off_b": "Off",
+    "mfr_off_s": "Disabled while custom keybox is active",
+    "mfr_none_s": "No keybox found for",
+    "mfr_none_b": "No match",
+    "mfr_err_b": "Error",
+    "mfr_r_mfr": "Device manufacturer unknown",
+    "mfr_r_net": "Keybox sources unreachable",
+    "mfr_r_dl": "Matching keybox download failed",
+    "mfr_diag_t": "Manufacturer match",
+    "kb_src_mfr": "Handled by manufacturer match",
+    "kb_lbl_mfr": "Match",
+    "kb_lbl_nomatch": "No match",
+    "kb_lbl_mfrerr": "Match error",
+    "mfr_checking": "Checking manufacturer match…",
+    "mfr_src_t": "Match sources",
+    "mfr_src_desc": "Choose one or more keybox sources for manufacturer matching.",
+    "mfr_src_warn": "Sources may not have a valid keybox for your device. If none is found, do not use manufacturer matching.",
+    "mfr_src_repo_note": "Keybox Repo ranks by expiry and downloads matching keys automatically through the Evoker mirror.",
+    "mfr_src_ev": "Evoker RKP",
+    "mfr_src_hub": "Keybox Hub",
+    "mfr_src_repo": "Keybox Repo",
+    "mfr_src_all": "All sources",
+    "mfr_src_need": "Select at least one source",
+    "mfr_src_saved": "Sources saved, checking keybox…",
+    "mfr_r_repo": "Keybox Repo needs Evoker RKP or Keybox Hub"
+  },
+  "tr": {
+    "mfr_t": "Üretici eşleşmesi",
+    "mfr_s": "Bu cihazla eşleşen keybox otomatik indirilir",
+    "mfr_ok": "Keybox bu cihazla eşleşiyor",
+    "mfr_none": "Eşleşen keybox yok",
+    "mfr_err": "Keybox eşleşme kontrolü başarısız",
+    "mfr_wait": "Sonraki kontrol bekleniyor",
+    "mfr_off": "Üretici eşleşmesi kapalı",
+    "mfr_off_b": "Kapalı",
+    "mfr_off_s": "Özel keybox etkinken devre dışı",
+    "mfr_none_s": "Keybox bulunamadı:",
+    "mfr_none_b": "Eşleşme yok",
+    "mfr_err_b": "Hata",
+    "mfr_r_mfr": "Cihaz üreticisi bilinmiyor",
+    "mfr_r_net": "Keybox kaynaklarına ulaşılamıyor",
+    "mfr_r_dl": "Eşleşen keybox indirilemedi",
+    "mfr_diag_t": "Üretici eşleşmesi",
+    "kb_src_mfr": "Üretici eşleşmesi tarafından yönetilir",
+    "kb_lbl_mfr": "Eşleşme",
+    "kb_lbl_nomatch": "Eşleşme yok",
+    "kb_lbl_mfrerr": "Eşleşme hatası",
+    "mfr_checking": "Üretici eşleşmesi kontrol ediliyor…",
+    "mfr_src_t": "Eşleşme kaynakları",
+    "mfr_src_desc": "Üretici eşleşmesi için bir veya daha fazla keybox kaynağı seçin.",
+    "mfr_src_warn": "Kaynaklarda cihazınız için geçerli bir keybox olmayabilir. Bulunamazsa üretici eşleştirmesini kullanmayın.",
+    "mfr_src_repo_note": "Keybox Repo son kullanma tarihine göre sıralar ve eşleşen anahtarları Evoker aynası üzerinden otomatik indirir.",
+    "mfr_src_ev": "Evoker RKP",
+    "mfr_src_hub": "Keybox Hub",
+    "mfr_src_repo": "Keybox Repo",
+    "mfr_src_all": "Tüm kaynaklar",
+    "mfr_src_need": "En az bir kaynak seçin",
+    "mfr_src_saved": "Kaynaklar kaydedildi, keybox kontrol ediliyor…",
+    "mfr_r_repo": "Keybox Repo için Evoker RKP veya Keybox Hub gerekli"
+  },
+  "ru": {
+    "mfr_t": "Совпадение производителя",
+    "mfr_s": "Автозагрузка keybox для производителя устройства",
+    "mfr_ok": "Keybox соответствует устройству",
+    "mfr_none": "Нет подходящего keybox",
+    "mfr_err": "Ошибка проверки соответствия keybox",
+    "mfr_wait": "Ожидание следующей проверки",
+    "mfr_off": "Совпадение производителя выключено",
+    "mfr_off_b": "Выкл",
+    "mfr_off_s": "Отключено при активном пользовательском keybox",
+    "mfr_none_s": "Keybox не найден для",
+    "mfr_none_b": "Нет совпадения",
+    "mfr_err_b": "Ошибка",
+    "mfr_r_mfr": "Производитель устройства неизвестен",
+    "mfr_r_net": "Источники keybox недоступны",
+    "mfr_r_dl": "Не удалось скачать подходящий keybox",
+    "mfr_diag_t": "Совпадение производителя",
+    "kb_src_mfr": "Управляется совпадением производителя",
+    "kb_lbl_mfr": "Совпадение",
+    "kb_lbl_nomatch": "Нет совпадения",
+    "kb_lbl_mfrerr": "Ошибка совпадения",
+    "mfr_checking": "Проверка совпадения производителя…",
+    "mfr_src_t": "Источники сопоставления",
+    "mfr_src_desc": "Выберите один или несколько источников keybox для сопоставления производителя.",
+    "mfr_src_warn": "В источниках может не быть действительного keybox для вашего устройства. Если подходящий не найден, не используйте сопоставление производителя.",
+    "mfr_src_repo_note": "Keybox Repo сортирует по сроку действия и автоматически загружает подходящие ключи через зеркало Evoker.",
+    "mfr_src_ev": "Evoker RKP",
+    "mfr_src_hub": "Keybox Hub",
+    "mfr_src_repo": "Keybox Repo",
+    "mfr_src_all": "Все источники",
+    "mfr_src_need": "Выберите хотя бы один источник",
+    "mfr_src_saved": "Источники сохранены, проверка keybox…",
+    "mfr_r_repo": "Для Keybox Repo нужен Evoker RKP или Keybox Hub"
+  },
+  "es": {
+    "mfr_t": "Coincidencia de fabricante",
+    "mfr_s": "Descargar automáticamente un keybox del fabricante",
+    "mfr_ok": "El keybox coincide con este dispositivo",
+    "mfr_none": "No hay keybox compatible",
+    "mfr_err": "Falló la comprobación de coincidencia",
+    "mfr_wait": "Esperando la próxima comprobación",
+    "mfr_off": "Coincidencia de fabricante desactivada",
+    "mfr_off_b": "Desactivado",
+    "mfr_off_s": "Desactivado mientras el keybox personalizado esté activo",
+    "mfr_none_s": "No se encontró keybox para",
+    "mfr_none_b": "Sin coincidencia",
+    "mfr_err_b": "Error",
+    "mfr_r_mfr": "Fabricante del dispositivo desconocido",
+    "mfr_r_net": "Fuentes de keybox inaccesibles",
+    "mfr_r_dl": "No se pudo descargar el keybox compatible",
+    "mfr_diag_t": "Coincidencia de fabricante",
+    "kb_src_mfr": "Gestionado por la coincidencia de fabricante",
+    "kb_lbl_mfr": "Coincide",
+    "kb_lbl_nomatch": "Sin coincidencia",
+    "kb_lbl_mfrerr": "Error de coincidencia",
+    "mfr_checking": "Comprobando coincidencia de fabricante…",
+    "mfr_src_t": "Fuentes de coincidencia",
+    "mfr_src_desc": "Elige una o más fuentes de keybox para la coincidencia del fabricante.",
+    "mfr_src_warn": "Es posible que las fuentes no tengan una keybox válida para tu dispositivo. Si no se encuentra ninguna, no uses la coincidencia de fabricante.",
+    "mfr_src_repo_note": "Keybox Repo ordena por caducidad y descarga automáticamente las claves coincidentes mediante el espejo Evoker.",
+    "mfr_src_ev": "Evoker RKP",
+    "mfr_src_hub": "Keybox Hub",
+    "mfr_src_repo": "Keybox Repo",
+    "mfr_src_all": "Todas las fuentes",
+    "mfr_src_need": "Selecciona al menos una fuente",
+    "mfr_src_saved": "Fuentes guardadas, comprobando keybox…",
+    "mfr_r_repo": "Keybox Repo necesita Evoker RKP o Keybox Hub"
+  },
+  "pt": {
+    "mfr_t": "Correspondência do fabricante",
+    "mfr_s": "Baixar automaticamente um keybox do fabricante",
+    "mfr_ok": "O keybox corresponde a este dispositivo",
+    "mfr_none": "Nenhum keybox correspondente",
+    "mfr_err": "Falha na verificação de correspondência",
+    "mfr_wait": "Aguardando a próxima verificação",
+    "mfr_off": "Correspondência do fabricante desativada",
+    "mfr_off_b": "Desativado",
+    "mfr_off_s": "Desativado enquanto um keybox personalizado estiver ativo",
+    "mfr_none_s": "Nenhum keybox encontrado para",
+    "mfr_none_b": "Sem correspondência",
+    "mfr_err_b": "Erro",
+    "mfr_r_mfr": "Fabricante do dispositivo desconhecido",
+    "mfr_r_net": "Fontes de keybox inacessíveis",
+    "mfr_r_dl": "Falha ao baixar o keybox correspondente",
+    "mfr_diag_t": "Correspondência do fabricante",
+    "kb_src_mfr": "Gerenciado pela correspondência do fabricante",
+    "kb_lbl_mfr": "Corresponde",
+    "kb_lbl_nomatch": "Sem correspondência",
+    "kb_lbl_mfrerr": "Erro de correspondência",
+    "mfr_checking": "Verificando correspondência do fabricante…",
+    "mfr_src_t": "Fontes de correspondência",
+    "mfr_src_desc": "Escolha uma ou mais fontes de keybox para a correspondência do fabricante.",
+    "mfr_src_warn": "As fontes podem não ter uma keybox válida para o seu dispositivo. Se nenhuma for encontrada, não use a correspondência de fabricante.",
+    "mfr_src_repo_note": "O Keybox Repo ordena por validade e baixa automaticamente as chaves correspondentes pelo espelho Evoker.",
+    "mfr_src_ev": "Evoker RKP",
+    "mfr_src_hub": "Keybox Hub",
+    "mfr_src_repo": "Keybox Repo",
+    "mfr_src_all": "Todas as fontes",
+    "mfr_src_need": "Selecione pelo menos uma fonte",
+    "mfr_src_saved": "Fontes salvas, verificando keybox…",
+    "mfr_r_repo": "Keybox Repo requer Evoker RKP ou Keybox Hub"
+  },
+  "de": {
+    "mfr_t": "Herstellerübereinstimmung",
+    "mfr_s": "Keybox für den Gerätehersteller automatisch laden",
+    "mfr_ok": "Keybox passt zu diesem Gerät",
+    "mfr_none": "Keine passende Keybox",
+    "mfr_err": "Keybox-Übereinstimmungsprüfung fehlgeschlagen",
+    "mfr_wait": "Warten auf die nächste Prüfung",
+    "mfr_off": "Herstellerübereinstimmung aus",
+    "mfr_off_b": "Aus",
+    "mfr_off_s": "Deaktiviert, solange eine benutzerdefinierte Keybox aktiv ist",
+    "mfr_none_s": "Keine Keybox gefunden für",
+    "mfr_none_b": "Keine Übereinstimmung",
+    "mfr_err_b": "Fehler",
+    "mfr_r_mfr": "Gerätehersteller unbekannt",
+    "mfr_r_net": "Keybox-Quellen nicht erreichbar",
+    "mfr_r_dl": "Passende Keybox konnte nicht geladen werden",
+    "mfr_diag_t": "Herstellerübereinstimmung",
+    "kb_src_mfr": "Von der Herstellerübereinstimmung verwaltet",
+    "kb_lbl_mfr": "Übereinstimmung",
+    "kb_lbl_nomatch": "Keine Übereinstimmung",
+    "kb_lbl_mfrerr": "Übereinstimmungsfehler",
+    "mfr_checking": "Herstellerübereinstimmung wird geprüft…",
+    "mfr_src_t": "Übereinstimmungsquellen",
+    "mfr_src_desc": "Wähle eine oder mehrere Keybox-Quellen für die Herstellerübereinstimmung.",
+    "mfr_src_warn": "Die Quellen haben möglicherweise keine gültige Keybox für dein Gerät. Wird keine gefunden, verwende die Herstellerübereinstimmung nicht.",
+    "mfr_src_repo_note": "Keybox Repo sortiert nach Ablauf und lädt passende Schlüssel automatisch über den Evoker-Spiegel herunter.",
+    "mfr_src_ev": "Evoker RKP",
+    "mfr_src_hub": "Keybox Hub",
+    "mfr_src_repo": "Keybox Repo",
+    "mfr_src_all": "Alle Quellen",
+    "mfr_src_need": "Mindestens eine Quelle wählen",
+    "mfr_src_saved": "Quellen gespeichert, Keybox wird geprüft…",
+    "mfr_r_repo": "Keybox Repo benötigt Evoker RKP oder Keybox Hub"
+  },
+  "fr": {
+    "mfr_t": "Correspondance fabricant",
+    "mfr_s": "Télécharger automatiquement une keybox du fabricant",
+    "mfr_ok": "La keybox correspond à cet appareil",
+    "mfr_none": "Aucune keybox correspondante",
+    "mfr_err": "Échec de la vérification de correspondance",
+    "mfr_wait": "En attente de la prochaine vérification",
+    "mfr_off": "Correspondance fabricant désactivée",
+    "mfr_off_b": "Désactivé",
+    "mfr_off_s": "Désactivé tant qu’une keybox personnalisée est active",
+    "mfr_none_s": "Aucune keybox trouvée pour",
+    "mfr_none_b": "Aucune correspondance",
+    "mfr_err_b": "Erreur",
+    "mfr_r_mfr": "Fabricant de l’appareil inconnu",
+    "mfr_r_net": "Sources de keybox inaccessibles",
+    "mfr_r_dl": "Échec du téléchargement de la keybox correspondante",
+    "mfr_diag_t": "Correspondance fabricant",
+    "kb_src_mfr": "Géré par la correspondance fabricant",
+    "kb_lbl_mfr": "Correspondance",
+    "kb_lbl_nomatch": "Aucune correspondance",
+    "kb_lbl_mfrerr": "Erreur de correspondance",
+    "mfr_checking": "Vérification de la correspondance fabricant…",
+    "mfr_src_t": "Sources de correspondance",
+    "mfr_src_desc": "Choisissez une ou plusieurs sources de keybox pour la correspondance du fabricant.",
+    "mfr_src_warn": "Les sources peuvent ne pas contenir de keybox valide pour votre appareil. Si aucune n’est trouvée, n’utilisez pas la correspondance fabricant.",
+    "mfr_src_repo_note": "Keybox Repo classe par expiration et télécharge automatiquement les clés correspondantes via le miroir Evoker.",
+    "mfr_src_ev": "Evoker RKP",
+    "mfr_src_hub": "Keybox Hub",
+    "mfr_src_repo": "Keybox Repo",
+    "mfr_src_all": "Toutes les sources",
+    "mfr_src_need": "Sélectionnez au moins une source",
+    "mfr_src_saved": "Sources enregistrées, vérification de la keybox…",
+    "mfr_r_repo": "Keybox Repo nécessite Evoker RKP ou Keybox Hub"
+  },
+  "it": {
+    "mfr_t": "Corrispondenza produttore",
+    "mfr_s": "Scarica automaticamente una keybox del produttore",
+    "mfr_ok": "La keybox corrisponde a questo dispositivo",
+    "mfr_none": "Nessuna keybox corrispondente",
+    "mfr_err": "Controllo corrispondenza keybox non riuscito",
+    "mfr_wait": "In attesa del prossimo controllo",
+    "mfr_off": "Corrispondenza produttore disattivata",
+    "mfr_off_b": "Off",
+    "mfr_off_s": "Disattivata mentre è attiva una keybox personalizzata",
+    "mfr_none_s": "Nessuna keybox trovata per",
+    "mfr_none_b": "Nessuna corrispondenza",
+    "mfr_err_b": "Errore",
+    "mfr_r_mfr": "Produttore del dispositivo sconosciuto",
+    "mfr_r_net": "Fonti keybox non raggiungibili",
+    "mfr_r_dl": "Download della keybox corrispondente non riuscito",
+    "mfr_diag_t": "Corrispondenza produttore",
+    "kb_src_mfr": "Gestita dalla corrispondenza produttore",
+    "kb_lbl_mfr": "Corrisponde",
+    "kb_lbl_nomatch": "Nessuna corrispondenza",
+    "kb_lbl_mfrerr": "Errore di corrispondenza",
+    "mfr_checking": "Controllo corrispondenza produttore…",
+    "mfr_src_t": "Fonti di corrispondenza",
+    "mfr_src_desc": "Scegli una o più fonti keybox per la corrispondenza del produttore.",
+    "mfr_src_warn": "Le fonti potrebbero non avere una keybox valida per il tuo dispositivo. Se non ne viene trovata, non usare la corrispondenza del produttore.",
+    "mfr_src_repo_note": "Keybox Repo ordina per scadenza e scarica automaticamente le chiavi corrispondenti tramite il mirror Evoker.",
+    "mfr_src_ev": "Evoker RKP",
+    "mfr_src_hub": "Keybox Hub",
+    "mfr_src_repo": "Keybox Repo",
+    "mfr_src_all": "Tutte le fonti",
+    "mfr_src_need": "Seleziona almeno una fonte",
+    "mfr_src_saved": "Fonti salvate, controllo keybox…",
+    "mfr_r_repo": "Keybox Repo richiede Evoker RKP o Keybox Hub"
+  },
+  "id": {
+    "mfr_t": "Kecocokan produsen",
+    "mfr_s": "Unduh otomatis keybox sesuai produsen perangkat",
+    "mfr_ok": "Keybox cocok dengan perangkat ini",
+    "mfr_none": "Tidak ada keybox yang cocok",
+    "mfr_err": "Pemeriksaan kecocokan keybox gagal",
+    "mfr_wait": "Menunggu pemeriksaan berikutnya",
+    "mfr_off": "Kecocokan produsen nonaktif",
+    "mfr_off_b": "Nonaktif",
+    "mfr_off_s": "Dinonaktifkan saat keybox khusus aktif",
+    "mfr_none_s": "Tidak ada keybox ditemukan untuk",
+    "mfr_none_b": "Tidak cocok",
+    "mfr_err_b": "Galat",
+    "mfr_r_mfr": "Produsen perangkat tidak diketahui",
+    "mfr_r_net": "Sumber keybox tidak dapat dijangkau",
+    "mfr_r_dl": "Gagal mengunduh keybox yang cocok",
+    "mfr_diag_t": "Kecocokan produsen",
+    "kb_src_mfr": "Ditangani oleh kecocokan produsen",
+    "kb_lbl_mfr": "Cocok",
+    "kb_lbl_nomatch": "Tidak cocok",
+    "kb_lbl_mfrerr": "Galat kecocokan",
+    "mfr_checking": "Memeriksa kecocokan produsen…",
+    "mfr_src_t": "Sumber pencocokan",
+    "mfr_src_desc": "Pilih satu atau beberapa sumber keybox untuk pencocokan produsen.",
+    "mfr_src_warn": "Sumber mungkin tidak memiliki keybox yang valid untuk perangkatmu. Jika tidak ditemukan, jangan gunakan pencocokan produsen.",
+    "mfr_src_repo_note": "Keybox Repo mengurutkan berdasarkan kedaluwarsa dan mengunduh kunci yang cocok secara otomatis melalui mirror Evoker.",
+    "mfr_src_ev": "Evoker RKP",
+    "mfr_src_hub": "Keybox Hub",
+    "mfr_src_repo": "Keybox Repo",
+    "mfr_src_all": "Semua sumber",
+    "mfr_src_need": "Pilih setidaknya satu sumber",
+    "mfr_src_saved": "Sumber disimpan, memeriksa keybox…",
+    "mfr_r_repo": "Keybox Repo memerlukan Evoker RKP atau Keybox Hub"
+  },
+  "vi": {
+    "mfr_t": "Khớp nhà sản xuất",
+    "mfr_s": "Tự động tải keybox khớp với nhà sản xuất thiết bị",
+    "mfr_ok": "Keybox khớp với thiết bị này",
+    "mfr_none": "Không có keybox phù hợp",
+    "mfr_err": "Kiểm tra khớp keybox thất bại",
+    "mfr_wait": "Đang chờ lần kiểm tra tiếp theo",
+    "mfr_off": "Đã tắt khớp nhà sản xuất",
+    "mfr_off_b": "Tắt",
+    "mfr_off_s": "Bị tắt khi keybox tùy chỉnh đang hoạt động",
+    "mfr_none_s": "Không tìm thấy keybox cho",
+    "mfr_none_b": "Không khớp",
+    "mfr_err_b": "Lỗi",
+    "mfr_r_mfr": "Không xác định nhà sản xuất thiết bị",
+    "mfr_r_net": "Không thể truy cập nguồn keybox",
+    "mfr_r_dl": "Tải keybox phù hợp thất bại",
+    "mfr_diag_t": "Khớp nhà sản xuất",
+    "kb_src_mfr": "Do khớp nhà sản xuất xử lý",
+    "kb_lbl_mfr": "Khớp",
+    "kb_lbl_nomatch": "Không khớp",
+    "kb_lbl_mfrerr": "Lỗi khớp",
+    "mfr_checking": "Đang kiểm tra khớp nhà sản xuất…",
+    "mfr_src_t": "Nguồn khớp",
+    "mfr_src_desc": "Chọn một hoặc nhiều nguồn keybox để khớp nhà sản xuất.",
+    "mfr_src_warn": "Các nguồn có thể không có keybox hợp lệ cho thiết bị của bạn. Nếu không tìm thấy, đừng dùng tính năng khớp nhà sản xuất.",
+    "mfr_src_repo_note": "Keybox Repo xếp hạng theo hạn dùng và tự động tải các khóa phù hợp qua mirror Evoker.",
+    "mfr_src_ev": "Evoker RKP",
+    "mfr_src_hub": "Keybox Hub",
+    "mfr_src_repo": "Keybox Repo",
+    "mfr_src_all": "Tất cả nguồn",
+    "mfr_src_need": "Chọn ít nhất một nguồn",
+    "mfr_src_saved": "Đã lưu nguồn, đang kiểm tra keybox…",
+    "mfr_r_repo": "Keybox Repo cần Evoker RKP hoặc Keybox Hub"
+  },
+  "ar": {
+    "mfr_t": "مطابقة الشركة المصنعة",
+    "mfr_s": "تنزيل keybox تلقائياً يطابق الشركة المصنعة للجهاز",
+    "mfr_ok": "الـ keybox يطابق هذا الجهاز",
+    "mfr_none": "لا يوجد keybox مطابق",
+    "mfr_err": "فشل فحص مطابقة الـ keybox",
+    "mfr_wait": "في انتظار الفحص التالي",
+    "mfr_off": "مطابقة الشركة المصنعة متوقفة",
+    "mfr_off_b": "متوقف",
+    "mfr_off_s": "متوقف أثناء تفعيل keybox مخصص",
+    "mfr_none_s": "لم يتم العثور على keybox لـ",
+    "mfr_none_b": "لا تطابق",
+    "mfr_err_b": "خطأ",
+    "mfr_r_mfr": "الشركة المصنعة للجهاز غير معروفة",
+    "mfr_r_net": "مصادر الـ keybox غير قابلة للوصول",
+    "mfr_r_dl": "فشل تنزيل الـ keybox المطابق",
+    "mfr_diag_t": "مطابقة الشركة المصنعة",
+    "kb_src_mfr": "تُدار بواسطة مطابقة الشركة المصنعة",
+    "kb_lbl_mfr": "مطابقة",
+    "kb_lbl_nomatch": "لا تطابق",
+    "kb_lbl_mfrerr": "خطأ في المطابقة",
+    "mfr_checking": "جارٍ فحص مطابقة الشركة المصنعة…",
+    "mfr_src_t": "مصادر المطابقة",
+    "mfr_src_desc": "اختر مصدرًا واحدًا أو أكثر من مصادر keybox لمطابقة الشركة المصنعة.",
+    "mfr_src_warn": "قد لا تحتوي المصادر على keybox صالح لجهازك. إذا لم يُعثر على واحد، فلا تستخدم مطابقة الشركة المصنعة.",
+    "mfr_src_repo_note": "يرتب Keybox Repo حسب تاريخ الانتهاء وينزّل المفاتيح المطابقة تلقائيًا عبر مرآة Evoker.",
+    "mfr_src_ev": "Evoker RKP",
+    "mfr_src_hub": "Keybox Hub",
+    "mfr_src_repo": "Keybox Repo",
+    "mfr_src_all": "كل المصادر",
+    "mfr_src_need": "اختر مصدرًا واحدًا على الأقل",
+    "mfr_src_saved": "تم حفظ المصادر، جارٍ فحص keybox…",
+    "mfr_r_repo": "يتطلب Keybox Repo استخدام Evoker RKP أو Keybox Hub"
+  },
+  "zh": {
+    "mfr_t": "厂商匹配",
+    "mfr_s": "自动下载匹配设备厂商的 keybox",
+    "mfr_ok": "keybox 匹配此设备",
+    "mfr_none": "没有匹配的 keybox",
+    "mfr_err": "keybox 匹配检查失败",
+    "mfr_wait": "等待下次检查",
+    "mfr_off": "厂商匹配已关闭",
+    "mfr_off_b": "关闭",
+    "mfr_off_s": "使用自定义 keybox 时禁用",
+    "mfr_none_s": "未找到匹配以下厂商的 keybox：",
+    "mfr_none_b": "不匹配",
+    "mfr_err_b": "错误",
+    "mfr_r_mfr": "设备厂商未知",
+    "mfr_r_net": "无法访问 keybox 源",
+    "mfr_r_dl": "下载匹配的 keybox 失败",
+    "mfr_diag_t": "厂商匹配",
+    "kb_src_mfr": "由厂商匹配处理",
+    "kb_lbl_mfr": "匹配",
+    "kb_lbl_nomatch": "不匹配",
+    "kb_lbl_mfrerr": "匹配错误",
+    "mfr_checking": "正在检查厂商匹配…",
+    "mfr_src_t": "匹配来源",
+    "mfr_src_desc": "选择一个或多个 keybox 来源以进行厂商匹配。",
+    "mfr_src_warn": "来源中可能没有适用于你设备的有效 keybox。如果找不到，请勿使用厂商匹配。",
+    "mfr_src_repo_note": "Keybox Repo 按到期时间排序，并通过 Evoker 镜像自动下载匹配的密钥。",
+    "mfr_src_ev": "Evoker RKP",
+    "mfr_src_hub": "Keybox Hub",
+    "mfr_src_repo": "Keybox Repo",
+    "mfr_src_all": "所有来源",
+    "mfr_src_need": "至少选择一个来源",
+    "mfr_src_saved": "来源已保存，正在检查 keybox…",
+    "mfr_r_repo": "Keybox Repo 需要搭配 Evoker RKP 或 Keybox Hub"
+  },
+  "ja": {
+    "mfr_t": "メーカー一致",
+    "mfr_s": "この端末のメーカーに合う keybox を自動取得",
+    "mfr_ok": "keybox はこの端末と一致しています",
+    "mfr_none": "一致する keybox がありません",
+    "mfr_err": "keybox の一致確認に失敗しました",
+    "mfr_wait": "次回の確認を待機中",
+    "mfr_off": "メーカー一致はオフです",
+    "mfr_off_b": "オフ",
+    "mfr_off_s": "カスタム keybox 使用中は無効",
+    "mfr_none_s": "一致する keybox が見つかりません:",
+    "mfr_none_b": "一致なし",
+    "mfr_err_b": "エラー",
+    "mfr_r_mfr": "端末のメーカーが不明です",
+    "mfr_r_net": "keybox の取得元に接続できません",
+    "mfr_r_dl": "一致する keybox のダウンロードに失敗しました",
+    "mfr_diag_t": "メーカー一致",
+    "kb_src_mfr": "メーカー一致で処理",
+    "kb_lbl_mfr": "一致",
+    "kb_lbl_nomatch": "一致なし",
+    "kb_lbl_mfrerr": "一致エラー",
+    "mfr_checking": "メーカー一致を確認中…",
+    "mfr_src_t": "一致ソース",
+    "mfr_src_desc": "メーカー一致に使用する keybox ソースを1つ以上選択してください。",
+    "mfr_src_warn": "ソースにこの端末で有効な keybox がない場合があります。見つからない場合は、メーカー一致機能を使用しないでください。",
+    "mfr_src_repo_note": "Keybox Repo は有効期限で並べ替え、一致するキーを Evoker ミラー経由で自動ダウンロードします。",
+    "mfr_src_ev": "Evoker RKP",
+    "mfr_src_hub": "Keybox Hub",
+    "mfr_src_repo": "Keybox Repo",
+    "mfr_src_all": "すべてのソース",
+    "mfr_src_need": "ソースを1つ以上選択してください",
+    "mfr_src_saved": "ソースを保存しました、keybox を確認中…",
+    "mfr_r_repo": "Keybox Repo には Evoker RKP または Keybox Hub が必要です"
+  },
+  "ko": {
+    "mfr_t": "제조사 일치",
+    "mfr_s": "이 기기의 제조사에 맞는 keybox 자동 다운로드",
+    "mfr_ok": "keybox가 이 기기와 일치합니다",
+    "mfr_none": "일치하는 keybox 없음",
+    "mfr_err": "keybox 일치 확인 실패",
+    "mfr_wait": "다음 확인 대기 중",
+    "mfr_off": "제조사 일치 꺼짐",
+    "mfr_off_b": "끔",
+    "mfr_off_s": "사용자 지정 keybox 사용 중에는 비활성화",
+    "mfr_none_s": "일치하는 keybox가 없습니다:",
+    "mfr_none_b": "일치 없음",
+    "mfr_err_b": "오류",
+    "mfr_r_mfr": "기기 제조사를 알 수 없음",
+    "mfr_r_net": "keybox 소스에 연결할 수 없음",
+    "mfr_r_dl": "일치하는 keybox 다운로드 실패",
+    "mfr_diag_t": "제조사 일치",
+    "kb_src_mfr": "제조사 일치로 처리됨",
+    "kb_lbl_mfr": "일치",
+    "kb_lbl_nomatch": "일치 없음",
+    "kb_lbl_mfrerr": "일치 오류",
+    "mfr_checking": "제조사 일치 확인 중…",
+    "mfr_src_t": "일치 소스",
+    "mfr_src_desc": "제조사 일치에 사용할 keybox 소스를 하나 이상 선택하세요.",
+    "mfr_src_warn": "소스에 이 기기에 유효한 keybox가 없을 수 있습니다. 찾지 못하면 제조사 일치 기능을 사용하지 마세요.",
+    "mfr_src_repo_note": "Keybox Repo는 만료일 순으로 정렬하고 일치하는 키를 Evoker 미러를 통해 자동으로 다운로드합니다.",
+    "mfr_src_ev": "Evoker RKP",
+    "mfr_src_hub": "Keybox Hub",
+    "mfr_src_repo": "Keybox Repo",
+    "mfr_src_all": "모든 소스",
+    "mfr_src_need": "소스를 하나 이상 선택하세요",
+    "mfr_src_saved": "소스가 저장됨, keybox 확인 중…",
+    "mfr_r_repo": "Keybox Repo에는 Evoker RKP 또는 Keybox Hub가 필요합니다"
+  },
+  "hi": {
+    "mfr_t": "निर्माता मिलान",
+    "mfr_s": "इस डिवाइस के निर्माता से मेल खाने वाला keybox स्वतः डाउनलोड करें",
+    "mfr_ok": "keybox इस डिवाइस से मेल खाता है",
+    "mfr_none": "कोई मिलता-जुलता keybox नहीं",
+    "mfr_err": "keybox मिलान जाँच विफल",
+    "mfr_wait": "अगली जाँच की प्रतीक्षा",
+    "mfr_off": "निर्माता मिलान बंद",
+    "mfr_off_b": "बंद",
+    "mfr_off_s": "कस्टम keybox सक्रिय होने पर अक्षम",
+    "mfr_none_s": "इसके लिए कोई keybox नहीं मिला:",
+    "mfr_none_b": "कोई मिलान नहीं",
+    "mfr_err_b": "त्रुटि",
+    "mfr_r_mfr": "डिवाइस निर्माता अज्ञात",
+    "mfr_r_net": "keybox स्रोत तक पहुँच नहीं",
+    "mfr_r_dl": "मिलता-जुलता keybox डाउनलोड विफल",
+    "mfr_diag_t": "निर्माता मिलान",
+    "kb_src_mfr": "निर्माता मिलान द्वारा प्रबंधित",
+    "kb_lbl_mfr": "मिलान",
+    "kb_lbl_nomatch": "कोई मिलान नहीं",
+    "kb_lbl_mfrerr": "मिलान त्रुटि",
+    "mfr_checking": "निर्माता मिलान जाँचा जा रहा…",
+    "mfr_src_t": "मिलान स्रोत",
+    "mfr_src_desc": "निर्माता मिलान के लिए एक या अधिक keybox स्रोत चुनें।",
+    "mfr_src_warn": "स्रोतों में आपके डिवाइस के लिए मान्य keybox न हो सकता है। यदि कोई न मिले, तो निर्माता मिलान का उपयोग न करें।",
+    "mfr_src_repo_note": "Keybox Repo समाप्ति के अनुसार क्रमबद्ध करता है और मेल खाती कुंजियाँ Evoker मिरर के ज़रिए अपने-आप डाउनलोड करता है।",
+    "mfr_src_ev": "Evoker RKP",
+    "mfr_src_hub": "Keybox Hub",
+    "mfr_src_repo": "Keybox Repo",
+    "mfr_src_all": "सभी स्रोत",
+    "mfr_src_need": "कम से कम एक स्रोत चुनें",
+    "mfr_src_saved": "स्रोत सहेजे गए, keybox जाँचा जा रहा…",
+    "mfr_r_repo": "Keybox Repo के लिए Evoker RKP या Keybox Hub आवश्यक है"
+  }
+};
+  Object.keys(AS_I_MFR).forEach(function(code){ if(!AS_I[code]) return; Object.keys(AS_I_MFR[code]).forEach(function(k){ AS_I[code][k]=AS_I_MFR[code][k]; }); });
   var AS_RTL={ar:1,he:1,fa:1,ur:1};
   var AS_NAMES={en:"English",tr:"Türkçe",ru:"Русский",es:"Español",pt:"Português",de:"Deutsch",fr:"Français",it:"Italiano",id:"Bahasa Indonesia",vi:"Tiếng Việt",ar:"العربية",zh:"中文",ja:"日本語",ko:"한국어",hi:"हिन्दी"};
   function i18nPick(){ try{ var s=localStorage.getItem("as_lang"); if(s&&AS_I[s]) return s; }catch(e){}
@@ -1685,9 +2517,12 @@
   var SAVED_LANG=(function(){ try{ var s=localStorage.getItem("as_lang"); return (s&&AS_I[s])?s:""; }catch(e){ return ""; } })();
   var CUR_LANG=SAVED_LANG||i18nAuto();
   var __lastS=null; // last state object, so the language can switch live
-  var CACHE_KEY="lastState";
+  var __lastDoc=null; // last doctor output, for keybox manufacturer match status
+  var CACHE_KEY="lastState", DOC_CACHE_KEY="lastDoctor";
   function loadCache(){ try{ var o=JSON.parse(localStorage.getItem(CACHE_KEY)||"null"); return (o&&typeof o==="object")?o:null; }catch(e){ return null; } }
   function saveCache(S){ try{ localStorage.setItem(CACHE_KEY,JSON.stringify(S)); }catch(e){} }
+  function loadDoctorCache(){ try{ var o=JSON.parse(localStorage.getItem(DOC_CACHE_KEY)||"null"); return (o&&typeof o==="object"&&(o.fp_model!==undefined||o.kb_present!==undefined))?o:null; }catch(e){ return null; } }
+  function saveDoctorCache(o){ try{ localStorage.setItem(DOC_CACHE_KEY,JSON.stringify(o)); }catch(e){} }
   var SYS_LABEL={en:"System default",tr:"Sistem varsayılanı",ru:"Системный язык",es:"Predeterminado del sistema",pt:"Padrão do sistema",de:"Systemstandard",fr:"Langue du système",it:"Predefinito di sistema",id:"Default sistem",vi:"Mặc định hệ thống",ar:"لغة النظام",zh:"跟随系统",ja:"システムの既定",ko:"시스템 기본값",hi:"सिस्टम डिफ़ॉल्ट"};
   // translate a dynamic string built in JS (English stays the mock source)
   function tr(k,fb){ var t=AS_I[CUR_LANG]; return (CUR_LANG!=="en"&&t&&t[k])?t[k]:fb; }
@@ -1767,6 +2602,15 @@
     setCheckPills(CHK_FLAGS[lvl]); setVerdict(lvl);
   }
   function renderDoctor(o){
+    __lastDoc=o;
+    if(__lastS){
+      if(o.kb_name) __lastS.keybox_name=o.kb_name;
+      if(o.mfr_auto_match==="0"||o.mfr_auto_match==="1") __lastS.mfr_auto_match=o.mfr_auto_match;
+      if(o.mfr_sources!==undefined) __lastS.mfr_sources=o.mfr_sources;
+      ["kb_match_result","kb_match_manufacturer","kb_match_name","kb_match_source","kb_match_reason","kb_match_hash","kb_match_expires","kb_match_ts"].forEach(function(k){ if(Object.prototype.hasOwnProperty.call(o,k)) __lastS[k]=o[k]; });
+      try{ paintKbMini(__lastS); }catch(e){}
+    }
+    try{ paintMfrUI(__lastS||{},o); }catch(e){}
     var kbSub,kbTxt,kbCls="";
     if(o.kb_present==="0"){ kbSub=tr("doc_missing","Missing"); kbTxt=tr("doc_missing","Missing"); kbCls="bad"; }
     else { var parts=[]; if(o.kb_name) parts.push(o.kb_name);
@@ -1798,9 +2642,35 @@
     if(o.tee_running==="1") docBadge("docTeeBadge","OK",""); else docBadge("docTeeBadge",tr("doc_warn","Check"),"warn");
     renderLocalChecks(o.level!==undefined?o.level:o.overall);
   }
-  function fetchDoctor(){ if(fetchDoctor._p) return fetchDoctor._p;
-    fetchDoctor._p=ksuExec("sh "+shq(MOD+"/doctor.sh")+" status").then(function(r){ fetchDoctor._p=null; var o={}; (r.stdout||"").split("\n").forEach(function(l){ var i=l.indexOf("="); if(i>0) o[l.slice(0,i).trim()]=l.slice(i+1).trim(); }); if(o.fp_model!==undefined||o.kb_present!==undefined) renderDoctor(o); },function(){ fetchDoctor._p=null; });
-    return fetchDoctor._p; }
+  var docBusyP=null, docAgain=false, docAgainP=null, __bootDoctorUsed=false;
+  function docOnce(){
+    var req;
+    if(!__bootDoctorUsed){
+      __bootDoctorUsed=true;
+      var b=bootBatch();
+      req=b.jobs.doctor?b.wait("doctor",3100,700,30):bgRun("sh "+shq(MOD+"/doctor.sh")+" status","doctor",2500,650,30);
+    } else req=bgRun("sh "+shq(MOD+"/doctor.sh")+" status","doctor",2500,650,30);
+    var p=req.then(function(r){
+      if(!r||r.errno!==0) return null;
+      var o={}; (r.stdout||"").split("\n").forEach(function(l){ var i=l.indexOf("="); if(i>0) o[l.slice(0,i).trim()]=l.slice(i+1).trim(); });
+      if(o.fp_model!==undefined||o.kb_present!==undefined){ renderDoctor(o); saveDoctorCache(o); return o; }
+      return null;
+    });
+    var d=p.then(function(v){ if(docBusyP===d) docBusyP=null; return v; },function(e){ if(docBusyP===d) docBusyP=null; throw e; });
+    docBusyP=d;
+    return d;
+  }
+  function fetchDoctor(){
+    if(docBusyP){
+      docAgain=true;
+      if(!docAgainP){
+        var next=function(){ docAgainP=null; if(docAgain){ docAgain=false; return fetchDoctor(); } return null; };
+        docAgainP=docBusyP.then(next,next);
+      }
+      return docAgainP;
+    }
+    return docOnce();
+  }
   var ACTION_UI_STATUS=AS+"/.ui_action_status", ACTION_UI_LOG=AS+"/ui_action.log";
   var runActionBtn=document.getElementById("runActionBtn"), runBusy=false, runPoll=null;
   function runActionFinish(code){
@@ -1852,7 +2722,6 @@
     });
   });
   qa(".kb-src").forEach(function(b){ b.addEventListener("click",function(){ var v=b.dataset.src; qa(".kb-src").forEach(function(x){ x.classList.toggle("solid",x===b); }); setting("kb_source",v); flushNow(); if(__lastS){ __lastS.kb_source=v; paintKbMini(__lastS); } deferBg('sh "'+MOD+'/keybox_fetch.sh" >/dev/null 2>&1'); setTimeout(function(){ fetchDoctor(); deferBg('sh "'+MOD+'/status_fetch.sh" manual'); },8000); toast(tr("kb_src_t","Keybox source")+": "+(v==="repo"?tr("kb_src_repo","RKP"):tr("kb_src_ev","Evoker")),3000); }); });
-  fetchDoctor();
 
   // ---- log viewer ----
   var logsModal=document.getElementById("logsModal"), logsBody=document.getElementById("logsBody"), logsCur="autopif";
@@ -1874,24 +2743,35 @@
     if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(t).then(done,function(){}); }
     else { var ta=document.createElement("textarea"); ta.value=t; document.body.appendChild(ta); ta.select(); try{ document.execCommand("copy"); done(); }catch(e){} document.body.removeChild(ta); } });
 
-  // ---- go: paint from cache instantly, then reconcile with fresh data ----
-  var cached=loadCache();
+  // ---- go: paint cache before any root call, reconcile after first frame ----
+  var cached=loadCache(), cachedDoc=loadDoctorCache();
+  if(cachedDoc){ try{ renderDoctor(cachedDoc); }catch(e){} }
   if(cached){ __lastS=cached; try{ paint(cached); }catch(e){} }
-  readAll().then(function(S){ __lastS=S; saveCache(S);
-    // spoof dialect follows the engine; the Lite line resolves it from the PIF below
-    SPOOF_DIALECT=(S.eng==="inject")?"inject":"fork";
-    if(S.eng==="none"){ var g=document.getElementById("spoofGrp"); if(g) g.hidden=true; }
-    else adaptSpoofFlags(SPOOF_DIALECT);
-    try{ paint(S); }catch(e){}
-    if(S.fm_path) fmSaved=S.fm_path;
-    if(S.eng==="none"){
-      // Lite: show the spoof flags of whichever PIF the user installed, synced live
-      ksuExec("sh "+shq(MOD+"/lite_pif_sync.sh")+" --detect").then(function(r){
-        var k=(r.stdout||"").trim(); SPOOF_DIALECT=(k==="inject"||k==="fork")?k:"";
-        adaptSpoofFlags(SPOOF_DIALECT);
-        if(SPOOF_DIALECT) fetchExtSpoof().then(function(lines){ __lastS.spoof=lines; paintSpoof(lines); });
-      });
-    }
-  });
-  fetchMetaName().then(function(n){ if(n){ metaKeyName=n; applyMetaName(); } });
+  var __booted=false;
+  function bootFresh(){
+    if(__booted) return; __booted=true;
+    readAll().then(function(S){
+      if(!S||(!S.ver&&!S.desc&&!S.model&&!S.eng&&!S.pif_model&&!S.att)) return;
+      __lastS=S; saveCache(S);
+      // spoof dialect follows the engine; the Lite line resolves it from the PIF below
+      SPOOF_DIALECT=(S.eng==="inject")?"inject":"fork";
+      if(S.eng==="none"){ var g=document.getElementById("spoofGrp"); if(g) g.hidden=true; }
+      else adaptSpoofFlags(SPOOF_DIALECT);
+      try{ paint(S); }catch(e){}
+      if(S.fm_path) fmSaved=S.fm_path;
+      if(S.eng==="none"){
+        // Lite: show the spoof flags of whichever PIF the user installed, synced live
+        ksuExec("sh "+shq(MOD+"/lite_pif_sync.sh")+" --detect").then(function(r){
+          var k=(r.stdout||"").trim(); SPOOF_DIALECT=(k==="inject"||k==="fork")?k:"";
+          adaptSpoofFlags(SPOOF_DIALECT);
+          if(SPOOF_DIALECT) fetchExtSpoof().then(function(lines){ __lastS.spoof=lines; paintSpoof(lines); });
+        });
+      }
+    });
+    fetchDoctor();
+    fetchMetaName().then(function(n){ if(n) applyMetaName(); });
+  }
+  try{ requestAnimationFrame(function(){ requestAnimationFrame(function(){ setTimeout(bootFresh,0); }); }); }
+  catch(e){ setTimeout(bootFresh,0); }
+  setTimeout(bootFresh,800);
 })();

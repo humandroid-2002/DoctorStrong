@@ -141,7 +141,7 @@ grep -E '^androidboot\.(verifiedbootstate|vbmeta\.device_state|flash\.locked|ver
 echo "--- props (as processes see them; ro.boot.* lock props are pinned by the module)"
 props ro.boot.verifiedbootstate ro.boot.flash.locked ro.boot.vbmeta.device_state \
       ro.boot.veritymode ro.boot.vbmeta.digest ro.boot.verifiedbooterror \
-      ro.boot.warranty_bit ro.is_ever_orange ro.debuggable ro.secure ro.adb.secure \
+      ro.boot.warranty_bit ro.is_ever_orange ro.debuggable ro.secure \
       ro.crypto.state ro.boot.mode ro.bootmode
 echo "--- clock (a wrong clock breaks TLS to the mirror and attestation validity)"
 echo "utc: $(date -u 2>/dev/null)  epoch: $(date +%s 2>/dev/null)  build.date.utc: $(getprop ro.build.date.utc)  tz: $(getprop persist.sys.timezone)"

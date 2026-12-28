@@ -101,8 +101,6 @@ resetprop_if_diff ro.boot.warranty_bit 0
 resetprop_if_diff ro.warranty_bit 0
 resetprop_if_diff ro.secure 1
 resetprop_if_diff ro.debuggable 0
-resetprop_if_diff ro.adb.secure 1
-resetprop_if_diff service.adb.root 0
 resetprop_if_diff ro.boot.vbmeta.invalidate_on_error yes
 
 # --- LineageOS prop scrub (hide derivative-ROM markers from PI checks) ---

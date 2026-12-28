@@ -70,7 +70,6 @@ for PROP in $(resetprop | grep -oE 'ro.*.build.type'); do
     resetprop_if_diff $PROP user
 done
 
-resetprop_if_diff ro.adb.secure 1
 if ! $SKIPDELPROP; then
     delprop_if_exist ro.boot.verifiedbooterror
     delprop_if_exist ro.boot.verifyerrorpart

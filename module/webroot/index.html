@@ -255,7 +255,8 @@ section[hidden]{display:none}
 @keyframes bloom-d2{0%{transform:scale(1.08)}100%{transform:scale(.82)}}
 @keyframes bloom-d3{0%{transform:scale(.86)}100%{transform:scale(1.2)}}
 
-.statusbar .checks{position:relative;z-index:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:11px}
+.checks-cap{position:relative;z-index:1;margin-top:8px;text-align:center;font-size:8px;font-weight:800;letter-spacing:.12em;line-height:1;text-transform:uppercase;color:var(--hero-sub);opacity:.82}
+.statusbar .checks{position:relative;z-index:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:4px}
 .chk{display:flex;align-items:center;justify-content:center;gap:5px;min-width:0;padding:8px 4px;border-radius:14px;background:var(--hero-chip);border:1.5px solid var(--hero-chip-bd);font-size:11px;font-weight:800;color:var(--hero-ink);white-space:nowrap}
 .chk i{width:14px;height:14px;border-radius:50%;background:var(--hero-core);color:var(--hero-core-ink);display:grid;place-items:center;flex-shrink:0}
 .chk svg{width:9px;height:9px;display:block}
@@ -332,6 +333,7 @@ section[hidden]{display:none}
 .pill.solid{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);box-shadow:0 2px 0 var(--accent-sh)}
 .pill.ok{background:var(--good-soft);color:var(--ink);border-color:var(--good)}
 .kb-src{padding:7px 10px;font-size:11px;border-radius:12px}
+.kb-src:disabled{opacity:.45}
 
 .flag{display:flex;align-items:center;gap:10px;padding:11px 12px;position:relative}
 .flag[hidden]{display:none}
@@ -349,6 +351,7 @@ section[hidden]{display:none}
 .badge{font-size:9.5px;font-weight:800;letter-spacing:.06em;padding:4px 8px;border-radius:999px;background:var(--good-soft);color:var(--good);border:1.5px solid var(--good);white-space:nowrap;flex-shrink:0}
 .badge.warn{background:var(--warn-soft);color:var(--warn);border-color:var(--warn)}
 .badge.bad{background:var(--danger-soft);color:var(--danger);border-color:var(--danger)}
+.badge.off{background:var(--line);color:var(--sub);border-color:var(--line)}
 .beta .ck{color:var(--accent);opacity:0;transition:opacity .15s;display:grid;place-items:center;flex-shrink:0}
 .beta .ck svg{width:19px;height:19px}
 .beta.sel .ck{opacity:1}
@@ -438,6 +441,8 @@ section[hidden]{display:none}
 .inp:focus,.pin-inp:focus{border-color:var(--accent);background:var(--card)}
 #patchEditModes{display:flex;gap:8px;flex-shrink:0}
 #patchEditModes .pill{padding:6px 12px;font-size:11px;border-radius:12px}
+#mfrSrcOpts{display:flex;flex-wrap:wrap;gap:8px}
+#mfrSrcOpts .pill{padding:7px 12px;font-size:11px;border-radius:12px}
 .logview{margin:0;background:var(--field);border:1.5px solid var(--field-bd);border-radius:18px;padding:12px;font-family:"Fira Code",ui-monospace,Menlo,monospace;font-size:10.5px;line-height:1.5;color:var(--ink);white-space:pre-wrap;word-break:break-word;max-height:50vh;overflow:auto;-webkit-user-select:text;user-select:text}
 .logtabs{display:flex;gap:7px;flex-wrap:wrap;margin:0 2px 10px}
 .logtabs .pill{padding:7px 11px;font-size:11px}
@@ -534,7 +539,8 @@ section[hidden]{display:none}
   .kicker{font-size:9px}
   .verdict{font-size:40px}
   .orb-bloom{width:76px;height:76px;margin:-3px -5px 0 0}
-  .statusbar .checks{gap:5px;margin-top:9px}
+  .checks-cap{margin-top:7px;font-size:7px;letter-spacing:.1em}
+  .statusbar .checks{gap:5px;margin-top:3px}
   .chk{font-size:10px;gap:3px;padding:7px 2px;border-radius:12px}
   .chk i{width:12px;height:12px}
   .chk svg{width:8px;height:8px}
@@ -583,7 +589,8 @@ section[hidden]{display:none}
   .kicker{font-size:11px}
   .verdict{font-size:54px}
   .orb-bloom{width:112px;height:112px;margin:-7px -8px 0 0}
-  .statusbar .checks{gap:9px;margin-top:14px}
+  .checks-cap{margin-top:10px;font-size:9px;letter-spacing:.13em}
+  .statusbar .checks{gap:9px;margin-top:5px}
   .chk{font-size:12.5px;padding:10px 8px;border-radius:16px}
   .chk i{width:16px;height:16px}
   .chk svg{width:10px;height:10px}
@@ -678,6 +685,7 @@ section[hidden]{display:none}
             </div>
           </div>
         </div>
+        <div class="checks-cap" data-i="status">Keybox status</div>
         <div class="checks" title="Basic · Device · Strong"><span class="chk wait"><i></i>Basic</span><span class="chk wait"><i></i>Device</span><span class="chk wait"><i></i>Strong</span></div>
         <div class="hero-foot">
           <div class="mini tap" id="miniKb" role="button" tabindex="0">
@@ -698,7 +706,8 @@ section[hidden]{display:none}
 
       <div class="grp"><div class="lbl" data-i="sec_doctor">Diagnostics</div><div class="card">
         <div class="row"><div class="txt"><div class="h" data-i="doc_kb">Keybox</div><div class="s" id="docKbSub">—</div></div><span class="badge" id="docKbBadge">…</span></div>
-        <div class="row"><div class="txt"><div class="h" data-i="kb_src_t">Keybox source</div><div class="s" data-i="kb_src_s">Auto-fetch origin</div></div><div style="display:flex;gap:8px;flex-shrink:0"><button class="pill kb-src solid" data-src="repo" data-i="kb_src_repo">RKP</button><button class="pill kb-src" data-src="evoker" data-i="kb_src_ev">Evoker</button></div></div>
+        <div class="row"><div class="txt"><div class="h" data-i="mfr_diag_t">Manufacturer match</div><div class="s" id="docMfrSub">—</div></div><span class="badge" id="docMfrBadge">…</span></div>
+        <div class="row"><div class="txt"><div class="h" data-i="kb_src_t">Keybox source</div><div class="s" id="kbSrcS">Auto-fetch origin</div></div><div style="display:flex;gap:8px;flex-shrink:0"><button class="pill kb-src solid" data-src="repo" data-i="kb_src_repo">RKP</button><button class="pill kb-src" data-src="evoker" data-i="kb_src_ev">Evoker</button></div></div>
         <div class="row"><div class="txt"><div class="h" data-i="doc_fp">Fingerprint</div><div class="s" id="docFpSub">—</div></div><span class="badge" id="docFpBadge">…</span></div>
         <div class="row"><div class="txt"><div class="h" data-i="doc_zy">Zygisk injection</div><div class="s" id="docZySub">GMS · DroidGuard</div></div><span class="badge" id="docZyBadge">…</span></div>
         <div class="row"><div class="txt"><div class="h" data-i="doc_tee">TEESimulator</div><div class="s" id="docTeeSub">—</div></div><span class="badge" id="docTeeBadge">…</span></div>
@@ -728,6 +737,17 @@ section[hidden]{display:none}
       </div></div>
 
       <div class="grp"><div class="lbl" data-i="pak_keybox">Keybox</div><div class="card">
+        <div class="row" data-k="keybox manufacturer match">
+          <div class="ic teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.5c0 4.2 3.2 7.8 7.5 9.5 4.3-1.7 7.5-5.3 7.5-9.5V6z"/><path d="m8.7 12.2 2.1 2.1 4.5-4.5"/></svg></div>
+          <div class="txt"><div class="h" data-i="mfr_t">Manufacturer match</div><div class="s" id="mfrSub">Auto-fetch a keybox matching this device</div></div>
+          <label class="sw"><input type="checkbox"><span class="sl"></span></label>
+        </div>
+        <div class="row tap" id="mfrSrcRow" data-k="keybox manufacturer sources" hidden>
+          <div class="ic teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg></div>
+          <div class="txt"><div class="h" data-i="mfr_src_t">Match sources</div><div class="s" id="mfrSrcSub">Evoker RKP · Keybox Hub · Keybox Repo</div></div>
+          <span class="val" id="mfrSrcVal">All</span>
+          <span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
+        </div>
         <div class="row" data-k="custom keybox own">
           <div class="ic orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3"/><path d="m17 6 2 2"/><path d="m14.5 8.5 2 2"/></svg></div>
           <div class="txt"><div class="h" data-i="ck_t">Custom keybox</div><div class="s" data-i="ck_s">Use your own, auto-fetch off</div></div>
@@ -997,6 +1017,20 @@ section[hidden]{display:none}
     </div>
   </div>
 
+  <!-- Manufacturer match sources (multi-select) -->
+  <div class="modal" id="mfrSrcModal" hidden>
+    <div class="dialog">
+      <div class="dhead"><div class="dt" data-i="mfr_src_t">Match sources</div><button class="ib" id="mfrSrcClose" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6 18 18M18 6 6 18"/></svg></button></div>
+      <div class="dbody">
+        <p class="sd" data-i="mfr_src_desc">Choose one or more keybox sources for manufacturer matching.</p>
+        <p class="sd" style="color:var(--warn)" data-i="mfr_src_warn">Sources may not have a valid keybox for your device. If none is found, do not use manufacturer matching.</p>
+        <div class="srow" style="border-top:0;padding-top:4px"><div id="mfrSrcOpts"><button class="pill" type="button" data-msrc="evoker" data-i="mfr_src_ev">Evoker RKP</button><button class="pill" type="button" data-msrc="keybox_hub" data-i="mfr_src_hub">Keybox Hub</button><button class="pill" type="button" data-msrc="repo" data-i="mfr_src_repo">Keybox Repo</button></div></div>
+        <p class="sd" data-i="mfr_src_repo_note">Keybox Repo ranks by expiry and downloads matching keys automatically through the Evoker mirror.</p>
+        <div class="srow" style="justify-content:flex-end;gap:10px;border-top:0;padding-top:16px"><button class="pill" id="mfrSrcCancel" data-i="fm_cancel">Cancel</button><button class="pill solid" id="mfrSrcSave" data-i="done">Done</button></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Per-app config (long-press a target app): attestation mode + keybox -->
   <div class="modal" id="cfgModal" hidden>
     <div class="dialog">
@@ -1055,8 +1089,11 @@ section[hidden]{display:none}
       <div class="dbody">
         <p class="sd" data-i="iv_desc">How often DoctorStrong re-checks the keybox and fingerprint, and when it auto-repairs a lost STRONG.</p>
         <div id="ivPresets" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 2px 14px">
+          <button class="pill" data-min="5">5 min</button>
           <button class="pill" data-min="15">15 min</button>
+          <button class="pill" data-min="20">20 min</button>
           <button class="pill" data-min="30">30 min</button>
+          <button class="pill" data-min="40">40 min</button>
           <button class="pill" data-min="60">1 h</button>
           <button class="pill" data-min="180">3 h</button>
           <button class="pill" data-min="360">6 h</button>

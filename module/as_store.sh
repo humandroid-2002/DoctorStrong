@@ -106,7 +106,7 @@ AS_KEYS="auto_fp auto_keybox kb_source status_indicator status_notify rom_spoof_
          spoof_vendor_security_patch_level_property spoof_boot_security_patch_level_property
          system_patch_mode system_patch_date vendor_patch_mode vendor_patch_date boot_patch_mode boot_patch_date
          logcat_cleanup prop_unify denylist_gms auto_target hide_rom_markers
-         custom_keybox custom_pif boot_hash interval_sec check_mode"
+         custom_keybox mfr_auto_match mfr_sources custom_pif boot_hash interval_sec check_mode"
 
 # What a setting means when nothing has been written. Everything the module does
 # on its own is on; the opt-ins are off. The four property toggles are on by
@@ -120,7 +120,8 @@ AS_KEYS="auto_fp auto_keybox kb_source status_indicator status_notify rom_spoof_
 as_default() {
     case "$1" in
         auto_fp|auto_keybox|status_indicator|rom_spoof_block|logcat_cleanup|prop_unify|denylist_gms|auto_target|spoof_system_properties|spoof_os_security_patch_level_property|spoof_vendor_security_patch_level_property|spoof_boot_security_patch_level_property) echo 1 ;;
-        custom_keybox|custom_pif|hide_rom_markers|status_notify) echo 0 ;;
+        custom_keybox|mfr_auto_match|custom_pif|hide_rom_markers|status_notify) echo 0 ;;
+        mfr_sources) echo evoker,keybox_hub,repo ;;
         system_patch_mode|vendor_patch_mode|boot_patch_mode) echo auto ;;
         interval_sec) echo 3600 ;;
         check_mode) echo both ;;

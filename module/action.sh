@@ -200,17 +200,87 @@ elif [ -x "$MODPATH/keybox_fetch.sh" ]; then
         row "❗" "no internet — keybox not fetched"
         row "🌐" "connect and tap again (or hourly)"
     else
+        if as_on mfr_auto_match; then
+            _mfr_raw=$(as_get mfr_sources 2>/dev/null)
+            _mfr_disp=""
+            for _ms in $(printf '%s' "$_mfr_raw" | tr ',' ' '); do
+                case "$_ms" in
+                    evoker|rkp|evoker_rkp) _ml="Evoker RKP" ;;
+                    keybox_hub|hub) _ml="Keybox Hub" ;;
+                    repo|keybox_repo) _ml="Keybox Repo" ;;
+                    *) continue ;;
+                esac
+                _mfr_disp="${_mfr_disp:+$_mfr_disp · }$_ml"
+            done
+            [ -n "$_mfr_disp" ] || _mfr_disp="Evoker RKP · Keybox Hub · Keybox Repo"
+            _mfr_now=$(getprop ro.product.manufacturer 2>/dev/null | tr -d '\r')
+            [ -n "$_mfr_now" ] || _mfr_now=$(st_get kb_match_manufacturer 2>/dev/null)
+            row "🔎" "manufacturer match: ${_mfr_now:-this device}"
+            row "📦" "sources: $_mfr_disp"
+            row "⏳" "checking matching keybox..."
+        fi
         bounded 400 sh "$MODPATH/keybox_fetch.sh" >/dev/null 2>&1
-        case "$?" in
-            0) row "🔑" "keybox updated" ;;
-            2) row "🔑" "keybox ok" ;;
-            *) row "❗" "keybox fetch failed"
-               if [ -s "$CONFIG_DIR/keybox.xml" ] && head -c 4096 "$CONFIG_DIR/keybox.xml" | grep -q "Keybox"; then
-                   row "🌐" "server unreachable — kept current, retried hourly"
-               else
-                   row "🌐" "server unreachable — no keybox yet"
-               fi ;;
-        esac
+        _kbrc=$?
+        if as_on mfr_auto_match; then
+            _kbres=$(st_get kb_match_result 2>/dev/null)
+            _kbreason=$(st_get kb_match_reason 2>/dev/null)
+            _kbmfr=$(st_get kb_match_manufacturer 2>/dev/null)
+            _kbname=$(st_get kb_match_name 2>/dev/null)
+            _kbsrc=$(st_get kb_match_source 2>/dev/null)
+            _have_kb=0
+            if [ -s "$CONFIG_DIR/keybox.xml" ] && head -c 4096 "$CONFIG_DIR/keybox.xml" | grep -q "Keybox"; then
+                _have_kb=1
+            fi
+            if [ "$_kbrc" = 0 ]; then
+                row "🔑" "keybox updated"
+                [ -n "$_kbname" ] && row "🏷️" "$_kbname${_kbsrc:+ · $_kbsrc}"
+            elif [ "$_kbrc" = 2 ] && [ "$_kbres" = found ]; then
+                row "🔑" "keybox ok"
+                [ -n "$_kbname" ] && row "🏷️" "$_kbname${_kbsrc:+ · $_kbsrc}"
+            elif [ "$_kbres" = not_found ]; then
+                row "❗" "no keybox matches ${_kbmfr:-this device}"
+                if [ "$_have_kb" = 1 ]; then
+                    row "🌐" "kept current — retried hourly"
+                else
+                    row "🌐" "no compatible keybox yet"
+                fi
+            elif [ "$_kbres" = error ] && [ "$_kbreason" = no_manufacturer ]; then
+                row "❗" "cannot determine device manufacturer"
+                row "🌐" "keybox left unchanged"
+            elif [ "$_kbres" = error ] && [ "$_kbreason" = download_failed ]; then
+                row "❗" "keybox download failed"
+                if [ "$_have_kb" = 1 ]; then
+                    row "🌐" "kept current — retried hourly"
+                else
+                    row "🌐" "no keybox yet"
+                fi
+            elif [ "$_kbres" = error ] && [ "$_kbreason" = sources_unreachable ]; then
+                row "❗" "keybox fetch failed"
+                if [ "$_have_kb" = 1 ]; then
+                    row "🌐" "server unreachable — kept current, retried hourly"
+                else
+                    row "🌐" "server unreachable — no keybox yet"
+                fi
+            else
+                row "❗" "keybox fetch failed"
+                if [ "$_have_kb" = 1 ]; then
+                    row "🌐" "kept current, retried hourly"
+                else
+                    row "🌐" "no keybox yet"
+                fi
+            fi
+        else
+            case "$_kbrc" in
+                0) row "🔑" "keybox updated" ;;
+                2) row "🔑" "keybox ok" ;;
+                *) row "❗" "keybox fetch failed"
+                   if [ -s "$CONFIG_DIR/keybox.xml" ] && head -c 4096 "$CONFIG_DIR/keybox.xml" | grep -q "Keybox"; then
+                       row "🌐" "server unreachable — kept current, retried hourly"
+                   else
+                       row "🌐" "server unreachable — no keybox yet"
+                   fi ;;
+            esac
+        fi
     fi
 else
     row "❗" "keybox fetch not available"

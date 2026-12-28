@@ -87,7 +87,6 @@ _ps_delete() {
 _ps_system_properties() {
     _ps_exists_set ro.secure 1
     _ps_exists_set ro.debuggable 0
-    _ps_exists_set ro.adb.secure 1
     _ps_exists_set ro.boot.verifiedbootstate green
     _ps_exists_set ro.boot.flash.locked 1
     _ps_exists_set ro.boot.veritymode enforcing

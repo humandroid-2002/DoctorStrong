@@ -1,5 +1,19 @@
 # DoctorStrong changelog
 
+## v2.0.4
+
+**New**
+- **Manufacturer-matched keyboxes** — automatic keybox fetch can pick a key issued for your device's manufacturer. Choose one or more sources (Evoker RKP, Keybox Hub, Keybox Repo); expired, revoked and mismatched keys are skipped, and valid unexpired candidates are ranked with the newest expiry preferred where available. The selected key and source are reported in Diagnostics and Action.
+- **Keybox Hub browser** — browse keyboxes from `keybox.hzzmonet.io.vn` with Strong/Device/RKP totals, search and filters, and one-tap apply for the best, RKP or hardware keybox. Community sources lists shared sources with their last result, copies URLs, and imports catalogues straight into custom sources.
+- **Source keybox inspector** — custom-source entries can be inspected before applying, with device ID, expiry, algorithm and validity/revocation verdict; the library lists every key found.
+- **More check intervals** — 5, 20 and 40 minute presets alongside the existing choices; the 1 hour default is unchanged.
+
+**Fixes / improvements**
+- **Faster, more reliable keybox downloads** — with no engine remembered, curl is tried first; the last working downloader still takes priority, and a failed engine is no longer retried twice. Selections using Keybox Repo alone are matched through the Evoker mirror.
+- **Imported fingerprints are eligible for STRONG** — the Doctor verdict no longer caps an imported PIF just because it is absent from the bundled allowlist; STRONG now depends on the keybox, target coverage, TEE and conflicts. Applying a fingerprint refreshes Doctor immediately, and the Yogi beta profile was added.
+- **Keybox diagnostics and compatibility** — XML comments no longer break keybox metadata parsing, arbitrary keybox files can be inspected, and keybox matching progress is shown while checks run.
+- **Clearer matching UI** — the Match sources dialog warns that selected sources may not carry a valid keybox for the device, and all new matching, hub and inspector strings are translated in all 15 languages.
+
 ## v2.0.3
 
 **New**
